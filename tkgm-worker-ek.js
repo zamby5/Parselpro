@@ -9,10 +9,9 @@ async function tkgmProxy(request) {
   const p = new URL(request.url).searchParams.get('p') || '';
   const ok = /^(analiz\/analizTip|idariYapi\/ilListe|idariYapi\/ilceListe\/\d+|analiz\?AnalizTip=\d+&Yil=\d{4}&IlId=\d+(&IlceId=\d+)?)$/;
   if (request.method !== 'GET' || !ok.test(p)) return new Response('Gecersiz istek', { status: 400, headers: cors });
-  const r = await fetch('https://cbsservis.tkgm.gov.tr/megsiswebapi.v3/api/' + p, {
-    headers: { Accept: 'application/json' },
-    cf: { cacheTtl: 86400, cacheEverything: true }
-  });
+  const opt = { headers: { Accept: 'application/json' }, cf: { cacheTtlByStatus: { '200-299': 86400 } } };
+  let r = await fetch('https://cbsapi.tkgm.gov.tr/megsiswebapi.v3.1/api/' + p, opt);
+  if (!r.ok) r = await fetch('https://cbsservis.tkgm.gov.tr/megsiswebapi.v3/api/' + p, opt);
   return new Response(r.body, {
     status: r.status,
     headers: { ...cors, 'Content-Type': r.headers.get('Content-Type') || 'application/json' }
