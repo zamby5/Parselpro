@@ -1,6 +1,6 @@
 /* DroneParsel Lite — Service Worker
    Sürüm değiştirince CACHE adını artırın (v4, v5 …) → eski önbellek silinir. */
-const CACHE = 'drone-parsel-lite-v5';
+const CACHE = 'drone-parsel-lite-v6';
 const CORE = [
   './',
   './index.html',
@@ -60,7 +60,7 @@ self.addEventListener('fetch', e => {
             caches.open(CACHE).then(c => c.put(req, copy));
           }
           return res;
-        }).catch(() => hit);
+        }).catch(() => hit || Response.error());
         return hit || net;
       })
     );
