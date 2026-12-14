@@ -45,6 +45,7 @@
     'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
   ];
   
+  var LEAFLET_SRI = 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';   // leaflet@1.9.4 dist/leaflet.js (tüm CDN'lerde aynı dosya)
   function loadLeafletCSS(idx){
     var link = document.getElementById('leafletCss');
     if(link && idx < LEAFLET_CSS_CDNS.length) link.href = LEAFLET_CSS_CDNS[idx];
@@ -56,6 +57,7 @@
       return;
     }
     var s = document.createElement('script');
+    s.integrity = LEAFLET_SRI; s.crossOrigin = 'anonymous';
     s.src = LEAFLET_CDNS[idx];
     s.async = false;
     s.onload = function(){ console.log('Leaflet yüklendi:', LEAFLET_CDNS[idx]); };
@@ -70,6 +72,7 @@
   // İlk deneme olarak jsDelivr doğrudan yüklendi; eğer L tanımsız kalırsa
   // DOMContentLoaded sonrası yedek zinciri tetikle
   var _firstScript = document.createElement('script');
+  _firstScript.integrity = LEAFLET_SRI; _firstScript.crossOrigin = 'anonymous';
   _firstScript.src = LEAFLET_CDNS[0];
   _firstScript.async = false;
   _firstScript.onerror = function(){
@@ -83,19 +86,23 @@
 
 <!-- Turf.js — jsDelivr birincil (unpkg daha sık bloklanır) -->
 <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"
-        onerror="(function(){var s=document.createElement('script');s.src='https://unpkg.com/@turf/turf@6.5.0/turf.min.js';document.head.appendChild(s);})()"></script>
+        integrity="sha384-82q0nm29xZzIo5BMtDYnh2/NxeO6FoaK1S/0nF84w3cEsqbBfun3JdMyDVYWfVY5" crossorigin="anonymous"
+        onerror="(function(){var s=document.createElement('script');s.integrity='sha384-82q0nm29xZzIo5BMtDYnh2/NxeO6FoaK1S/0nF84w3cEsqbBfun3JdMyDVYWfVY5';s.crossOrigin='anonymous';s.src='https://unpkg.com/@turf/turf@6.5.0/turf.min.js';document.head.appendChild(s);})()"></script>
 
 <!-- toGeoJSON -->
 <script src="https://cdn.jsdelivr.net/npm/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"
-        onerror="(function(){var s=document.createElement('script');s.src='https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js';document.head.appendChild(s);})()"></script>
+        integrity="sha384-4a+9x4ql6wch9epMfqnC3bSjASMJDDqpSuVblbNd6thkfnwdBucHgePPyl0exaFY" crossorigin="anonymous"
+        onerror="(function(){var s=document.createElement('script');s.integrity='sha384-4a+9x4ql6wch9epMfqnC3bSjASMJDDqpSuVblbNd6thkfnwdBucHgePPyl0exaFY';s.crossOrigin='anonymous';s.src='https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js';document.head.appendChild(s);})()"></script>
 
 <!-- jsPDF -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"
-        onerror="(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';document.head.appendChild(s);})()"></script>
+        integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"
+        onerror="(function(){var s=document.createElement('script');s.integrity='sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk';s.crossOrigin='anonymous';s.src='https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';document.head.appendChild(s);})()"></script>
 
 <!-- html2canvas -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
-        onerror="(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';document.head.appendChild(s);})()"></script>
+        integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"
+        onerror="(function(){var s=document.createElement('script');s.integrity='sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H';s.crossOrigin='anonymous';s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';document.head.appendChild(s);})()"></script>
 <!-- Inter font — Turkish glyph support (ç ğ ı ö ş ü) -->
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap&subset=latin,latin-ext" rel="stylesheet"/>
 <style>
@@ -714,8 +721,8 @@ body.cfr-on #cfrStop{display:inline-flex}
     <!-- Layer switcher + Flight mode dropdown -->
     <div id="flightDropWrap">
       <div id="flightModeBar">
-        <button class="lt" id="lt-sat" onclick="setLyr('sat',this)">🛰 Uydu</button>
-        <button class="lt on" id="lt-goog" onclick="setLyr('goog',this)">📍 Google</button>
+        <button class="lt on" id="lt-sat" onclick="setLyr('sat',this)">🛰 Uydu</button>
+        <button class="lt" id="lt-goog" onclick="setLyr('goog',this)">📍 Google</button>
         <button class="lt" id="lt-osm" onclick="setLyr('osm',this)">🗺 OSM</button>
         <button class="lt" id="lt-topo" onclick="setLyr('topo',this)">⛰ Topo</button>
         <button class="lt" id="lt-mapbox" onclick="setLyr('mapbox',this)">🗾 Mapbox</button>
@@ -792,6 +799,27 @@ body.cfr-on #cfrStop{display:inline-flex}
 
 
 
+<script id="dp-errlog">
+/* Genel hata yakalayıcı: hataları konsola yazar; kullanıcıya en fazla 15 sn'de bir kısa uyarı gösterir */
+(function(){
+  var last=0;
+  function toast(){
+    var t=Date.now(); if(t-last<15000) return; last=t;
+    try{ if(typeof ntf==='function') ntf('⚠ Beklenmeyen bir hata oluştu (ayrıntı konsolda)','err'); }catch(_){}
+  }
+  window.addEventListener('error',function(e){
+    if(e&&e.target&&e.target!==window) return;                       // kaynak yükleme hataları ayrıca ele alınıyor
+    var m=String((e&&e.message)||'');
+    if(/ResizeObserver loop/.test(m)||(m==='Script error.'&&!(e&&e.filename))) return;   // zararsız tarayıcı gürültüsü
+    console.error('[DP] hata:',m,e&&e.filename?(e.filename+':'+e.lineno):'');
+    toast();
+  });
+  window.addEventListener('unhandledrejection',function(e){
+    var r=e&&e.reason; if(r&&r.name==='AbortError') return;          // iptal edilen istekler hata sayılmaz
+    console.error('[DP] yakalanmamış söz reddi:',r);
+  });
+})();
+</script>
 <script>
 'use strict';
 if(!AbortSignal.timeout){
@@ -1149,7 +1177,7 @@ function addParcel(gj,fname){
     var ex=extractParcelProps(feat);
     // Calculate area from geometry if missing
     if(!ex.alan||ex.alan<1){
-      try{ex.alan=turf.area(feat);}catch(e){}
+      try{ex.alan=turf.area(feat);}catch(e){ console.warn('[DP] parsel alanı hesaplanamadı',e); }
     }
     var p={
       id:'p'+(Date.now()+Math.random()).toString(36).slice(-6),
@@ -1315,7 +1343,7 @@ function initMap(){
     // Build layers — primary tiles with retry+fallback
     window._lyrs={
       sat:L.layerGroup([
-        _makeTileLayer(_FALLBACK_URLS.esri_img,{maxZoom:20,maxNativeZoom:18,attribution:'ESRI'},_FALLBACK_URLS.goog_s),
+        _makeTileLayer(_FALLBACK_URLS.esri_img,{maxZoom:20,maxNativeZoom:18,attribution:'ESRI'},_FALLBACK_URLS.osm),
         _makeTileLayer(_FALLBACK_URLS.esri_ref,{maxZoom:20,opacity:.7},null)
       ]),
       goog:L.layerGroup([
@@ -1327,13 +1355,13 @@ function initMap(){
       mapbox:_makeTileLayer(
         KEYS.mapbox
           ?'https://api.mapbox.com/styles/v1/mapbox/outdoors-v12/tiles/{z}/{x}/{y}?access_token='+KEYS.mapbox
-          :'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+          :_FALLBACK_URLS.esri_img,
         {maxZoom:20,attribution:'© Mapbox',tileSize:512,zoomOffset:-1},
         null
       )
     };
-    window._lyrs.goog.addTo(map);
-    curLyr='goog';
+    window._lyrs.sat.addTo(map);
+    curLyr='sat';
 
     // ResizeObserver — map never goes blank on layout change
     _initMapResizeObserver();
@@ -2418,7 +2446,7 @@ function _groqModels(){
 // JSON olmayan yanıtta (404 "Not Found", 502 HTML...) SyntaxError fırlatmaz: d=null döner
 async function _fetchJsonSafe(url,opts){
   var r=await fetch(url,opts),t='',d=null;
-  try{ t=await r.text(); }catch(e){}
+  try{ t=await r.text(); }catch(e){ console.warn('[DP] yanıt metni okunamadı',e); }
   try{ d=t?JSON.parse(t):null; }catch(e){ d=null; }
   return {r:r,d:d,t:t};
 }
@@ -3617,7 +3645,7 @@ function encodeFrame(idx){
 async function setupWebCodecs(){
   if(!window.VideoEncoder||!window.VideoFrame||!VideoEncoder.isConfigSupported) return {ok:false,why:'WebCodecs (VideoEncoder) bu tarayıcıda yok'};
   var muxOk=false;
-  try{ muxOk=await Promise.race([muxerReady, sleep(6000).then(function(){ return false; })]); }catch(e){}
+  try{ muxOk=await Promise.race([muxerReady, sleep(6000).then(function(){ return false; })]); }catch(e){ console.warn('[DP] MP4 muxer hazır olmadı',e); }
   if(!muxOk||!window.Mp4Muxer) return {ok:false,why:'mp4-muxer kütüphanesi yüklenemedi (internet/CDN)'};
 
   var W=CFR.W, H=CFR.H, fps=CFR.opts.fps;
@@ -3629,13 +3657,13 @@ async function setupWebCodecs(){
   for(var i=0;i<cands.length&&!cfg;i++){
     var c={codec:cands[i],width:W,height:H,bitrate:CFR.opts.bitrate,framerate:fps,
            avc:{format:'avc'},latencyMode:'quality'};
-    try{ var r=await VideoEncoder.isConfigSupported(c); if(r&&r.supported) cfg=c; }catch(e){}
+    try{ var r=await VideoEncoder.isConfigSupported(c); if(r&&r.supported) cfg=c; }catch(e){ console.warn('[DP] VideoEncoder yapılandırma denetimi başarısız',e); }
   }
   if(!cfg) return {ok:false,why:'Bu cihaz '+W+'×'+H+' H.264 kodlamayı desteklemiyor'};
 
   CFR.audioOk=false;
   if(CFR.opts.audio&&window.AudioEncoder&&window.AudioData&&window.OfflineAudioContext){
-    try{ var ar=await AudioEncoder.isConfigSupported({codec:'mp4a.40.2',sampleRate:44100,numberOfChannels:2,bitrate:96000}); CFR.audioOk=!!(ar&&ar.supported); }catch(e){}
+    try{ var ar=await AudioEncoder.isConfigSupported({codec:'mp4a.40.2',sampleRate:44100,numberOfChannels:2,bitrate:96000}); CFR.audioOk=!!(ar&&ar.supported); }catch(e){ console.warn('[DP] AudioEncoder yapılandırma denetimi başarısız',e); }
   }
   CFR.muxTarget=new Mp4Muxer.ArrayBufferTarget();
   CFR.muxer=new Mp4Muxer.Muxer({
@@ -3737,7 +3765,7 @@ function svBearing(a,b){
   return (Math.atan2(y,x)/r+360)%360;
 }
 async function svLoad(url){
-  try{ var r=await fetch(url,{mode:'cors'}); if(!r.ok) throw new Error('http '+r.status); return await createImageBitmap(await r.blob()); }catch(e){}
+  try{ var r=await fetch(url,{mode:'cors'}); if(!r.ok) throw new Error('http '+r.status); return await createImageBitmap(await r.blob()); }catch(e){ console.warn('[DP] görsel indirilemedi',e); }
   return await new Promise(function(res){
     var im=new Image(); im.crossOrigin='anonymous';
     im.onload=function(){ res(im); }; im.onerror=function(){ res(null); }; im.src=url;
@@ -5808,7 +5836,7 @@ async function tplPrepare(){
        tiles:new Map(),layers:tplLayers(),bias:TPL_CFG.tileBias,lateTiles:0,badTiles:0,places:[],iso:null,ringsM:[500,1000,1500],ringsSumM:[500,1000,1500],Rv:1500,
        t0:performance.now(),err:''};
   if(!TPL.layers.length){ TPL.err='harita katmanı yok'; return false; }
-  try{ await document.fonts.load('800 40px Inter'); await document.fonts.load('600 28px Inter'); }catch(e){}
+  try{ await document.fonts.load('800 40px Inter'); await document.fonts.load('600 28px Inter'); }catch(e){ console.warn('[DP] yazı tipi yüklenemedi',e); }
 
   // metinler
   var il=(p.il&&p.il!=='—')?p.il:'', ilce=(p.ilce&&p.ilce!=='—')?p.ilce:'', mah=(p.mahalle&&p.mahalle!=='—')?p.mahalle:'';
@@ -6155,7 +6183,7 @@ var CFG={
   routeCar:'https://routing.openstreetmap.de/routed-car/route/v1/driving/',
   isochrone:'https://valhalla1.openstreetmap.de/isochrone',
   wms:null, // Resmi WMS verilirse: {url:'...',layers:'...',attr:'...'}
-  ttl:6048e5, fb:['goog','sat','osm']
+  ttl:6048e5, fb:['sat','osm']
 };
 var DP=window.DP={CFG:CFG}, subs=[];
 DP.cur=function(){var a=window.parcels||[];return a.find(function(p){return p.id===window.selId;})||a[0]||null;};
