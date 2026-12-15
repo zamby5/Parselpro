@@ -3449,6 +3449,303 @@ function tplEcapDraw(ctx,g,t){
 }
 
 </script>
+<script id="plannote-module">
+'use strict';
+/* ═══════════════════════════════════════════════════════════════════════════
+   PLAN NOTU MODU (OPSİYONEL) — e-Çap panelinin yanına eklenen ayrı modül
+   • Mevcut e-Çap koduna dokunmaz: ecapSectionHtml yalnızca bir düğme eklemek için sarılır; modül yoksa/hata verirse akış aynen çalışır.
+   • Yerel okuma (kota harcamaz): PDF'in TÜM sayfalarının metin katmanı tarayıcıda pdf.js ile okunur (OCR yok).
+   • Parselin imar fonksiyonuna ait bölüm bulunur; TAKS/KAKS/Hmax/kat/çekme/nizam/özel hüküm adayları kaynak sayfa + madde ile listelenir.
+   • Hiçbir şey otomatik yazılmaz: kullanıcı değerleri düzeltir, işaretler ve onaylar; sonra mevcut e-Çap alanlarına (p.eCap) yazılır.
+   • Dosyada geçmeyen değer uydurulmaz. Birden çok farklı değer varsa hiçbiri önceden işaretlenmez.
+   ═══════════════════════════════════════════════════════════════════════════ */
+var PN={name:'',lines:[],ctx:[],pages:0,textPages:0,total:0,rows:[]};
+var PN_MAX_BYTES=100*1024*1024, PN_MAX_PAGES=600, PN_NOTE_MAX=220;
+var PN_LABEL={kaks:'KAKS (Emsal)',taks:'TAKS',katAdedi:'Kat adedi',hmax:'Hmax (m)',gabari:'Gabari (m)',nizamTipi:'Nizam tipi',onCekme:'Ön çekme (m)',yanCekme:'Yan çekme (m)',arkaCekme:'Arka çekme (m)',yonsuz:'Çekme (yönsüz)',ozel:'Özel hüküm'};
+var PN_ORDER=['kaks','taks','katAdedi','hmax','gabari','nizamTipi','onCekme','yanCekme','arkaCekme','yonsuz','ozel'];
+var PN_GRP={kaks:'emsal',taks:'emsal',katAdedi:'katNizami',hmax:'katNizami',gabari:'katNizami',nizamTipi:'katNizami',onCekme:'sablon',yanCekme:'sablon',arkaCekme:'sablon'};
+var PN_LIM={kaks:[0.01,20],taks:[0.01,1],katAdedi:[1,60],hmax:[2,500],gabari:[2,500],onCekme:[0,100],yanCekme:[0,100],arkaCekme:[0,100]};
+var PN_STEM={'Konut':/\bkonut/,'Villa':/\bvilla/,'Ticari':/ticar/,'Konut + ticari':/konut[^.]{0,20}ticar|ticar[^.]{0,20}konut/,'Turizm':/turizm/,'Sanayi':/sanayi/,'Depolama':/depolama/,'Eğitim':/egitim/,'Sağlık':/saglik/,'Resmî kurum':/resmi\s*kurum|idari\s*tesis/,'Park / yeşil alan':/\bpark\b|yesil\s*alan/,'Tarım':/tarim/};
+var PN_NEG={'Konut':/ticar/,'Ticari':/konut/};
+var PN_OZEL=/ozel\s+hukum|yapilamaz|yapilmaz|izin\s+verilmez|yasaktir|zorunludur|sartiyla|haric/;
+var PN_UNIT=/^(m|mt|metre|kat|katli|cm|adet|m2)\b/;
+
+/* ── Madde numarası tanıma: "Madde 12.3 – ...", "12.3- ...", "12. ..." (4.00 m / 3 katlı gibi satırlar madde sayılmaz) ── */
+function pnMadde(raw){
+  var s=String(raw||'').trim(), m, t;
+  m=s.match(/^madde\s*[-:.]?\s*(\d{1,3}(?:\.\d{1,2}){0,4})\s*[-.):]?\s*(.*)$/i);
+  if(m) return {no:m[1],title:m[2].trim(),depth:m[1].split('.').length,lab:'Madde '+m[1]};
+  m=s.match(/^(\d{1,3}(?:\.\d{1,2}){0,4})\s*[-.):]\s*([A-Za-zÇĞİÖŞÜçğıöşü][^\n]{3,})$/);
+  if(m){ t=ecapN(m[2]); if(PN_UNIT.test(t)) return null; return {no:m[1],title:m[2].trim(),depth:m[1].split('.').length,lab:'Madde '+m[1]}; }
+  return null;
+}
+function pnIsHead(raw,n){
+  if(n.length<4||n.length>140) return false;
+  if(pnMadde(raw)) return true;
+  var letters=raw.replace(/[^A-Za-zÇĞİÖŞÜçğıöşü]/g,'');
+  if(letters.length>=4&&n.length<=100){ var up=raw.replace(/[^A-ZÇĞİÖŞÜ]/g,'').length; if(up/letters.length>0.8) return true; }
+  return /:\s*$/.test(raw.trim())&&n.length<=100;
+}
+
+/* ── Satır birleştirme: "TAKS:" + alt satırdaki "0,40" gibi bölünmüş değerler tek satır olur ── */
+function pnBuild(pages){
+  var L=[], C=[], cur='';
+  pages.forEach(function(pg){
+    var raw=String(pg.s).split(/\r?\n/).map(function(x){ return x.replace(/\s+/g,' ').trim(); }).filter(Boolean), i=0;
+    while(i<raw.length){
+      var t=raw[i], n=ecapN(t);
+      if(i+1<raw.length&&/^\s*%?\s*\d/.test(raw[i+1])&&(/[:=]\s*$/.test(t)||/^(?:k\.?a\.?k\.?s|t\.?a\.?k\.?s|emsal|yencok|h\s*max|hmax|gabari)\b\D*$/.test(n))){ t=t+' '+raw[i+1]; n=ecapN(t); i++; }
+      var mm=pnMadde(t); if(mm) cur=mm.lab+(mm.title?' — '+mm.title.slice(0,50):'');
+      L.push({p:pg.p,t:t,n:n}); C.push(cur); i++;
+    }
+  });
+  return {lines:L,ctx:C};
+}
+
+/* ── Tek satırdan aday çıkarımı (mevcut ECAP_RX desenleri; aralık dışı değer atılır) ── */
+function pnExtract(n){
+  var out=[], m, v, after, gotKat=false;
+  function add(k,val){ if(val!=null) out.push({k:k,v:val}); }
+  function rng(x,a,b){ return (x!=null&&x>=a&&x<=b)?x:null; }
+  if((m=n.match(ECAP_RX.kaks))) add('kaks',rng(ecapNum(m[1]),0.01,20));
+  if((m=n.match(ECAP_RX.taks))){ v=ecapNum(m[2]); if(v!=null&&(m[1]||m[3]||v>1)) v=v/100; add('taks',rng(v,0.01,1)); }
+  if((m=n.match(ECAP_RX.katL))){ add('katAdedi',rng(ecapNum(m[1]),1,60)); gotKat=true; }
+  if(!gotKat&&(m=n.match(ECAP_RX.katY))){ add('katAdedi',['bir','iki','uc','dort','bes','alti','yedi','sekiz','dokuz','on'].indexOf(m[1])+1); gotKat=true; }
+  if((m=n.match(ECAP_RX.nizam2))||(m=n.match(ECAP_RX.nizam))) add('nizamTipi',ECAP_NIZ[m[1]]);
+  if((m=n.match(ECAP_RX.yol))) add('onCekme',rng(ecapNum(m[1]),0,100));
+  if((m=n.match(ECAP_RX.hmax))){
+    v=ecapNum(m[1]); after=n.slice(m.index+m[0].length);
+    if(/^\s*kat\b/.test(after)){ add('katAdedi',rng(v,1,60)); gotKat=true; } else add('hmax',rng(v,2,500));
+  }
+  if(!gotKat&&(m=n.match(ECAP_RX.katP))) add('katAdedi',rng(ecapNum(m[1]),1,60));
+  if((m=n.match(ECAP_RX.gabari))) add('gabari',rng(ecapNum(m[1]),2,500));
+  var dir=false;
+  Object.keys(ECAP_SIDES).forEach(function(k){
+    var rs=ECAP_SIDES[k], i, mm;
+    for(i=0;i<rs.length;i++){ mm=n.match(rs[i]); if(mm&&!/a\.?k\.?s|emsal|\bkat\b|nizam|p\.a\.i|gore|subasman|toplam/.test(mm[0])){ add(k,rng(ecapNum(mm[1]),0,100)); dir=true; break; } }
+  });
+  if(!dir&&(m=n.match(ECAP_RX.yonsuz))){ v=rng(ecapNum(m[1]),0,100); if(v!=null) out.push({k:'yonsuz',v:'Çekme mesafesi (yönsüz): '+ecapF(v)+' m'}); }
+  return out;
+}
+
+/* ── Fonksiyon anahtarları ── */
+function pnKeys(fn,kw){
+  var pos=[], neg=null, others=[];
+  if(fn&&PN_STEM[fn]){
+    pos.push(PN_STEM[fn]); neg=PN_NEG[fn]||null;
+    ECAP_FRX.forEach(function(x){ if(x[0]===fn) pos.push(x[1]); });
+    Object.keys(PN_STEM).forEach(function(k){ if(k!==fn) others.push(PN_STEM[k]); });
+  }
+  String(kw||'').split(/[,;]/).forEach(function(k){
+    k=ecapN(k).trim(); if(k.length<2) return;
+    pos.push(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s+')));
+  });
+  return {pos:pos,neg:neg,others:others};
+}
+function pnSel(K,n){ if(K.neg&&K.neg.test(n)) return false; return K.pos.some(function(r){ return r.test(n); }); }
+function pnOther(K,n){ return !pnSel(K,n)&&K.others.some(function(r){ return r.test(n); }); }
+
+/* ── Bölüm bulma + aday listesi ── */
+function pnScan(fn,kw){
+  var K=pnKeys(fn,kw); if(!K.pos.length) return null;
+  var L=PN.lines, C=PN.ctx, N=L.length, blocks=[], rows=[], seen={}, cnt={}, i, j;
+  for(i=0;i<N;i++){
+    if(!pnIsHead(L[i].t,L[i].n)||!pnSel(K,L[i].n)) continue;
+    var hm=pnMadde(L[i].t), depth=hm?hm.depth:0, end=i+1;
+    while(end<N&&end-i<150){
+      if(pnIsHead(L[end].t,L[end].n)){
+        var mm=pnMadde(L[end].t);
+        if(mm){ if(mm.depth<=(depth||1)) break; }
+        else if(pnOther(K,L[end].n)) break;
+      }
+      end++;
+    }
+    blocks.push({from:i,to:end,page:L[i].p,title:L[i].t.slice(0,80),madde:C[i]});
+    i=end-1;
+  }
+  function addRow(idx,k,v,kind){
+    var key=k+'|'+v+'|'+L[idx].p+'|'+idx; if(seen[key]) return; seen[key]=1;
+    var lim=(k==='ozel')?10:6; cnt[k]=(cnt[k]||0)+1; if(cnt[k]>lim) return;
+    rows.push({k:k,v:v,kind:kind,page:L[idx].p,madde:C[idx]||'',snip:L[idx].t.slice(0,170),checked:false});
+  }
+  function scanLine(idx){
+    if(L[idx].n.length>800) return;
+    pnExtract(L[idx].n).forEach(function(c){ addRow(idx,c.k,c.v,(typeof c.v==='number')?'num':'text'); });
+    if(PN_OZEL.test(L[idx].n)&&L[idx].n.length>=12&&L[idx].n.length<=400) addRow(idx,'ozel',L[idx].t.slice(0,200),'text');
+  }
+  var fallback=false;
+  if(blocks.length){ blocks.forEach(function(b){ for(j=b.from;j<b.to;j++) scanLine(j); }); }
+  else { fallback=true; for(i=0;i<N;i++) if(pnSel(K,L[i].n)) scanLine(i); }
+  rows.sort(function(a,b){ return PN_ORDER.indexOf(a.k)-PN_ORDER.indexOf(b.k); });
+  // önceden işaretleme: aynı alanda tek ve aynı değer varsa ilki işaretlenir; farklı değerler varsa hiçbiri işaretlenmez
+  PN_ORDER.forEach(function(k){
+    if(k==='ozel'||k==='yonsuz') return;
+    var rs=rows.filter(function(r){ return r.k===k; }); if(!rs.length) return;
+    var d={}; rs.forEach(function(r){ d[String(r.v)]=1; });
+    if(Object.keys(d).length===1) rs[0].checked=true; else rs.forEach(function(r){ r.conflict=true; });
+  });
+  return {blocks:blocks,rows:rows,fallback:fallback};
+}
+
+/* ── Arayüz ── */
+function pnModal(html){
+  var old=document.getElementById('pnModal'); if(old) old.remove();
+  var m=document.createElement('div'); m.id='pnModal';
+  m.style.cssText='position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:10px';
+  m.innerHTML='<div style="background:#fff;color:#111;border-radius:14px;max-width:560px;width:100%;max-height:94vh;overflow:auto;padding:14px;font-family:Inter,system-ui,sans-serif">'+html+'</div>';
+  document.body.appendChild(m); return m;
+}
+function pnClose(){ var m=document.getElementById('pnModal'); if(m) m.remove(); PN.lines=[]; PN.ctx=[]; PN.rows=[]; }
+function pnOnFile(inp){ var f=inp&&inp.files&&inp.files[0]; try{ inp.value=''; }catch(x){} if(f) pnHandle(f); }
+
+async function pnHandle(file){
+  var p=ecapCur(); if(!p){ ecapMsg('Önce bir parsel seçin','err'); return; }
+  var nm=String(file.name||'').toLowerCase();
+  if(!(/\.pdf$/.test(nm)||file.type==='application/pdf')){ ecapMsg('Plan notu için PDF dosyası seçin','err'); return; }
+  if(file.size>PN_MAX_BYTES){ ecapMsg('Plan notu çok büyük (>100 MB)','err'); return; }
+  var box=pnModal('<div style="font-weight:800;font-size:15px">📋 Plan Notu okunuyor…</div><div id="pnProg" style="font-size:12px;color:#475569;margin:8px 0">PDF açılıyor</div>'
+    +'<div style="font-size:11px;color:#64748b">Okuma tarayıcıda yapılır; kota harcanmaz.</div>'
+    +'<div style="text-align:right;margin-top:10px"><button id="pnX" style="padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#111">Vazgeç</button></div>');
+  document.getElementById('pnX').onclick=pnClose;
+  try{
+    await ecapLoadPdfJs();
+    var doc=await window.pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    var total=Math.min(doc.numPages,PN_MAX_PAGES), pages=[], tp=0, i;
+    for(i=1;i<=total;i++){
+      if(!document.getElementById('pnModal')){ try{ doc.destroy(); }catch(x){} return; }
+      var pg=await doc.getPage(i), tc=await pg.getTextContent(), s='', ly=null, lx=null;
+      tc.items.forEach(function(it){ var y=it.transform?it.transform[5]:0, x=it.transform?it.transform[4]:0, yeni=ly!==null&&Math.abs(y-ly)>2;
+        s+=(yeni?'\n':(lx!==null&&x-lx<1?'':' '))+it.str; ly=y; lx=x+(it.width||0); });
+      try{ pg.cleanup(); }catch(x){}
+      if(s.replace(/\s/g,'').length>20) tp++;
+      pages.push({p:i,s:s});
+      if(i%5===0||i===total){ var pr=document.getElementById('pnProg'); if(pr) pr.textContent='Sayfa '+i+' / '+total+' okundu'; await new Promise(function(r){ setTimeout(r,0); }); }
+    }
+    var tot0=doc.numPages; try{ doc.destroy(); }catch(x){}
+    if(!tp){ pnClose(); ecapMsg('⚠️ PDF’te metin katmanı yok (taranmış görüntü); bu uygulamada OCR yok. Değerleri e-Çap alanlarına elle girin.','err'); return; }
+    var b=pnBuild(pages); PN.lines=b.lines; PN.ctx=b.ctx; PN.name=file.name||'plan-notu.pdf'; PN.pages=total; PN.total=tot0; PN.textPages=tp; PN.rows=[];
+    pnStage2(p);
+  }catch(err){
+    console.warn('[Plan Notu]',err); pnClose(); ecapMsg('⚠️ Plan notu okunamadı: '+((err&&err.message)||err),'err');
+  }
+}
+
+function pnStage2(p){
+  var e=p.eCap||null, fv=(e&&e.fonksiyon&&ECAP_FUNCS.indexOf(e.fonksiyon)>=0)?e.fonksiyon:'';
+  var inp='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;background:#fff;color:#111';
+  var h='<div style="font-weight:800;font-size:15px;margin-bottom:2px">📋 Plan Notu — Değer Onayı</div>'
+    +'<div style="font-size:11px;color:#64748b;margin-bottom:8px;word-break:break-all">'+ecapEsc(PN.name)+' · '+PN.pages+' sayfa okundu'+(PN.total>PN.pages?' (ilk '+PN.pages+' / '+PN.total+')':'')+' · metin katmanı: '+PN.textPages+' sayfa</div>';
+  if(PN.textPages<PN.pages) h+='<div style="font-size:11px;color:#b45309;margin-bottom:8px">⚠ '+(PN.pages-PN.textPages)+' sayfada metin katmanı yok (taranmış olabilir); o sayfalar okunamadı.</div>';
+  h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'
+    +'<label style="font-size:11px;font-weight:700;color:#334155">Parselin imar fonksiyonu<select id="pnFn" style="'+inp+';margin-top:3px"><option value="">Seçiniz</option>'
+    +ECAP_FUNCS.map(function(x){ return '<option value="'+ecapEsc(x)+'"'+(x===fv?' selected':'')+'>'+ecapEsc(x)+'</option>'; }).join('')+'</select></label>'
+    +'<label style="font-size:11px;font-weight:700;color:#334155">Plandaki ad (isteğe bağlı)<input id="pnKw" placeholder="örn. Konut Alanı, TA-1" style="'+inp+';margin-top:3px"></label></div>'
+    +'<div style="margin:8px 0"><button id="pnRun" style="padding:8px 14px;border-radius:8px;border:0;background:#0F6E56;color:#fff;font-weight:700">Plan notunda ara</button></div>'
+    +'<div id="pnRes"><div style="font-size:11px;color:#64748b">Önce parselin imar fonksiyonunu seçin (ya da plandaki adı yazın), sonra “Plan notunda ara”ya basın.</div></div>'
+    +'<div id="pnErr" style="font-size:11px;color:#dc2626;min-height:14px;margin-top:6px"></div>'
+    +'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button id="pnCancel" style="padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#111">Vazgeç</button>'
+    +'<button id="pnSave" style="padding:8px 14px;border-radius:8px;border:0;background:#065F46;color:#fff;font-weight:700" disabled>Onayla ve e-Çap’a Yaz</button></div>';
+  pnModal(h);
+  document.getElementById('pnCancel').onclick=pnClose;
+  document.getElementById('pnRun').onclick=function(){ pnRun(p); };
+  document.getElementById('pnSave').onclick=function(){ pnSave(p); };
+  if(fv) pnRun(p);
+}
+
+function pnRun(p){
+  var fn=document.getElementById('pnFn').value, kw=document.getElementById('pnKw').value, res=document.getElementById('pnRes'), err=document.getElementById('pnErr');
+  err.textContent=''; var r=pnScan(fn,kw);
+  if(!r){ res.innerHTML='<div style="font-size:11px;color:#b45309">⚠ İmar fonksiyonu seçin veya plandaki adı yazın.</div>'; PN.rows=[]; document.getElementById('pnSave').disabled=true; return; }
+  PN.rows=r.rows;
+  var h='';
+  if(r.blocks.length){
+    h+='<div style="font-size:11px;color:#334155;margin-bottom:6px"><b>'+r.blocks.length+' bölüm bulundu:</b> '+r.blocks.slice(0,6).map(function(b){ return 's.'+b.page+' · '+ecapEsc(b.title); }).join(' | ')+(r.blocks.length>6?' …':'')+'</div>';
+  } else {
+    h+='<div style="font-size:11px;color:#b45309;margin-bottom:6px">⚠ Fonksiyona ait başlıklı bölüm bulunamadı; yalnızca fonksiyon adının geçtiği satırlardaki değerler listelendi. Kaynak metni dikkatle kontrol edin.</div>';
+  }
+  if(!r.rows.length){
+    h+='<div style="font-size:12px;color:#b45309;padding:8px 0">Bu fonksiyon için TAKS / KAKS / kat / çekme ifadesi bulunamadı. Değerleri e-Çap alanlarına elle girebilirsiniz.</div>';
+    res.innerHTML=h; document.getElementById('pnSave').disabled=true; return;
+  }
+  if(r.rows.some(function(x){ return x.conflict; })) h+='<div style="font-size:11px;color:#b45309;margin-bottom:6px">⚠ Bazı alanlarda birden çok farklı değer var; hiçbiri önceden işaretlenmedi. Doğru olanı siz seçin.</div>';
+  var cur=p.eCap||{};
+  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="text-align:left;color:#475569;border-bottom:1px solid #cbd5e1"><th style="padding:4px">✓</th><th style="padding:4px">Alan</th><th style="padding:4px">Değer</th><th style="padding:4px">Kaynak</th></tr></thead><tbody>';
+  r.rows.forEach(function(x,i){
+    var g=PN_GRP[x.k], mev=g&&cur[g]?cur[g][x.k]:null, hint='';
+    if(mev!=null&&x.kind==='num'&&Number(mev)!==Number(x.v)) hint='<div style="font-size:9px;color:#94a3b8">Mevcut: '+ecapEsc(ecapF(Number(mev)))+'</div>';
+    var val=(x.kind==='num')?ecapEsc(ecapF(x.v)):ecapEsc(String(x.v));
+    var cell=(x.k==='ozel'||x.k==='yonsuz')?'<textarea id="pnV'+i+'" rows="2" style="width:100%;box-sizing:border-box;padding:4px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px">'+val+'</textarea>'
+      :'<input id="pnV'+i+'" value="'+val+'" inputmode="'+(x.k==='nizamTipi'?'text':'decimal')+'" style="width:100%;box-sizing:border-box;padding:5px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;min-width:70px">';
+    h+='<tr style="border-top:1px solid #e2e8f0;vertical-align:top"><td style="padding:4px"><input type="checkbox" id="pnC'+i+'"'+(x.checked?' checked':'')+'></td>'
+      +'<td style="padding:4px;font-weight:700;color:#334155">'+PN_LABEL[x.k]+hint+'</td><td style="padding:4px">'+cell+'</td>'
+      +'<td style="padding:4px;color:#475569">s.'+x.page+(x.madde?'<br>'+ecapEsc(x.madde):'')+'</td></tr>'
+      +'<tr><td></td><td colspan="3" style="padding:0 4px 6px;font-size:10px;color:#64748b;font-style:italic">“'+ecapEsc(x.snip)+'”</td></tr>';
+  });
+  h+='</tbody></table></div>';
+  if(fn) h+='<label style="display:flex;align-items:center;gap:6px;font-size:11px;margin-top:8px;cursor:pointer"><input type="checkbox" id="pnWFn" checked> İmar fonksiyonunu da yaz: <b>'+ecapEsc(fn)+'</b></label>';
+  res.innerHTML=h; document.getElementById('pnSave').disabled=false;
+}
+
+/* ── Onay → mevcut e-Çap alanlarına yaz ── */
+function pnSave(p){
+  var err=document.getElementById('pnErr'), rows=PN.rows, i, picked={}, notes=[], bad=null, out={emsal:{},katNizami:{},sablon:{}}, snips={emsal:[],katNizami:[],sablon:[]}, src=[];
+  for(i=0;i<rows.length;i++){
+    var c=document.getElementById('pnC'+i); if(!c||!c.checked) continue;
+    var x=rows[i], raw=String(document.getElementById('pnV'+i).value||'').trim(); if(!raw) continue;
+    if(x.k==='ozel'||x.k==='yonsuz'){ notes.push(raw); src.push({alan:PN_LABEL[x.k],sayfa:x.page,madde:x.madde}); continue; }
+    if(picked[x.k]){ bad=PN_LABEL[x.k]+' için yalnızca bir değer onaylayın'; break; }
+    picked[x.k]=1;
+    if(x.k==='nizamTipi') out.katNizami.nizamTipi=raw;
+    else {
+      var v=ecapNum(raw); if(v==null){ bad=PN_LABEL[x.k]+' sayı olmalı'; break; }
+      if(x.k==='taks'&&v>1) v=v/100;
+      if(v<PN_LIM[x.k][0]||v>PN_LIM[x.k][1]){ bad=PN_LABEL[x.k]+' geçerli aralıkta değil ('+PN_LIM[x.k][0]+' – '+PN_LIM[x.k][1]+')'; break; }
+      out[PN_GRP[x.k]][x.k]=v;
+    }
+    src.push({alan:PN_LABEL[x.k],sayfa:x.page,madde:x.madde});
+    if(PN_GRP[x.k]) snips[PN_GRP[x.k]].push('s.'+x.page+': '+x.snip);
+  }
+  var wf=document.getElementById('pnWFn'), fn=(wf&&wf.checked)?document.getElementById('pnFn').value:'';
+  var any=Object.keys(picked).length||notes.length||fn;
+  if(!bad&&!any) bad='Onaylanacak en az bir satırı işaretleyin';
+  var e=p.eCap||ecapEmpty(PN.name,'application/pdf'), kn0=(e.sablon&&e.sablon.kitleNotu)||'', kn=kn0;
+  if(!bad&&notes.length){
+    notes.forEach(function(t){ if(kn.indexOf(t)<0) kn=kn?(kn+' · '+t):t; });
+    if(kn.length>PN_NOTE_MAX) bad='Kitle/özel hüküm notu '+PN_NOTE_MAX+' karakteri aşıyor ('+kn.length+'); satırları kısaltın veya bir kısmının işaretini kaldırın';
+  }
+  if(bad){ err.textContent=bad; return; }
+  ['emsal','katNizami','sablon'].forEach(function(g){
+    e[g]=e[g]||{};
+    Object.keys(out[g]).forEach(function(k){ e[g][k]=out[g][k]; });
+    if(snips[g].length){ var rt=(e[g].rawText?e[g].rawText+' | ':'')+snips[g].join(' | '); e[g].rawText=rt.slice(0,600); }
+  });
+  if(notes.length) e.sablon.kitleNotu=kn;
+  if(fn) e.fonksiyon=fn;
+  e.planNotu={fileName:PN.name,at:new Date().toISOString(),fonksiyon:fn||document.getElementById('pnFn').value||'',kaynak:src};
+  var st=ecapStatus(e); e.status=(st==='error')?'manual':st;
+  e.notes=(e.notes||[]).filter(function(t){ return !/elle girin/.test(t); });
+  p.eCap=e; pnClose(); ecapRefresh();
+  ecapMsg('✅ Plan notu değerleri e-Çap alanlarına yazıldı','info');
+}
+
+/* ── e-Çap paneline opsiyonel düğme (ecapSectionHtml sarılır; hata olursa orijinal çıktı aynen döner) ── */
+(function(){
+  if(typeof ecapSectionHtml!=='function') return;
+  var orig=ecapSectionHtml;
+  ecapSectionHtml=function(p){
+    var h=orig(p);
+    try{
+      var e=p&&p.eCap, add='<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border,#cbd5e1)">';
+      if(e&&e.planNotu) add+='<div style="font-size:9px;color:var(--muted);margin-bottom:4px">📋 Plan notu: '+ecapEsc(e.planNotu.fileName||'')+(e.planNotu.fonksiyon?' · '+ecapEsc(e.planNotu.fonksiyon):'')+' · '+((e.planNotu.kaynak||[]).length)+' alan onaylandı</div>';
+      add+='<label class="hbtn hbtn-ghost" style="font-size:10px;cursor:pointer;display:inline-flex">📋 Plan Notu ile Oku <span style="opacity:.65;font-weight:600">&nbsp;(opsiyonel)</span>'
+        +'<input type="file" accept=".pdf,application/pdf" style="display:none" onchange="pnOnFile(this)"></label>'
+        +'<div style="font-size:9px;color:var(--muted);margin-top:4px">PDF’in tüm sayfaları tarayıcıda okunur (kota harcamaz). Bulunanlar kaynak sayfa/madde ile listelenir; siz onaylamadan hiçbir şey yazılmaz.</div></div>';
+      var i=h.lastIndexOf('</div>'); if(i>0) h=h.slice(0,i)+add+h.slice(i);
+    }catch(x){ console.warn('[Plan Notu]',x); }
+    return h;
+  };
+})();
+</script>
 <script id="cfr-module">
 /* ═══════════════════════════════════════════════════════════════════
    CFR — Tam Ekran Temiz Kayıt Modülü
