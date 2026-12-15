@@ -1150,7 +1150,7 @@ function handleFiles(files){
       if(loaded===arr.length){
         if(appOpen){
           document.getElementById('uploadScr').style.display='none';
-          renderParcels();fitParcels();
+          renderParcels();fitInitialView();
           selId=parcels[0]&&parcels[0].id;
           if(parcels[0])updateHeader(parcels[0]);
           parcels.forEach(function(p,i){setTimeout(function(){autoFetchData(p);},i*200);});
@@ -1247,7 +1247,7 @@ function launchApp(){
   appEl.style.height='';   // CSS: 100vh → 100dvh (mobil adres çubuğu payı)
   if(!map) initMap();
   renderParcels();
-  fitParcels();
+  fitInitialView();
   selId=parcels[0].id;
   updateHeader(parcels[0]);
   if(window._demoLaunch) window._demoLaunch=false; else saveLastQuery();   // son sorgu: ana ekranda hızlı dönüş
@@ -1362,6 +1362,7 @@ function initMap(){
     };
     window._lyrs.sat.addTo(map);
     curLyr='sat';
+    document.querySelectorAll('.lt').forEach(function(b){b.classList.toggle('on',b.id==='lt-sat');});
 
     // ResizeObserver — map never goes blank on layout change
     _initMapResizeObserver();
@@ -1933,6 +1934,20 @@ function updateHeader(p){
   var el=document.getElementById('hParsel');
   el.textContent='Ada '+p.ada+' · P.'+p.parsel;
   el.style.display='block';
+}
+
+/* ── BAŞLANGIÇ GÖRÜNÜMÜ ─────────────────────────────────────
+   Ekran görüntülerindeki açılış hâli: parsel ekranın merkezinde, çevre mahalle
+   dokusu (Yeniköy · Döşemealtı · Tomalar) görünecek şekilde geniş çerçeve (z≈15).
+   Uydu katmanı varsayılan. 🎯 butonu (fitParcels) parsele sıkı odak için aynen kalır. */
+var INIT_ZOOM=15;
+function fitInitialView(){
+  if(!map||!geoLyrs.length) return;
+  try{
+    var grp=L.featureGroup(geoLyrs.map(function(e){return e.l;}));
+    map.invalidateSize();
+    map.fitBounds(grp.getBounds(),{padding:[40,40],maxZoom:INIT_ZOOM,animate:false});
+  }catch(e){ fitParcels(); }
 }
 
 function fitParcels(){
