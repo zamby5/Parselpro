@@ -749,7 +749,10 @@ body.cfr-on #cfrStop{display:inline-flex}
   <div id="infoPanel">
     <div class="ip-header">
       <div><div class="ip-title" id="ipTitle">Parsel</div><div class="ip-sub" id="ipSub">—</div></div>
-      <button class="ip-close" onclick="closeInfo()">✕</button>
+      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+        <button class="hbtn hbtn-gold" id="ipPdfBtn" onclick="doPDF()" title="Detayı PDF olarak indir" style="padding:6px 10px">📄 <span>PDF</span></button>
+        <button class="ip-close" onclick="closeInfo()">✕</button>
+      </div>
     </div>
     <div class="ip-body" id="ipBody"></div>
   </div>
@@ -6502,7 +6505,9 @@ window.cfrToggle=function(){ (CFR.state==='idle')?start():stop('toggle'); };
 (function(){
 'use strict';
 var CFG={
-  overpass:(window._POI_EP&&window._POI_EP.slice())||['https://overpass-api.de/api/interpreter'],
+  overpass:(function(){var a=(window._POI_EP&&window._POI_EP.slice())||[];
+    ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.openstreetmap.fr/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter']
+      .forEach(function(u){if(a.indexOf(u)<0)a.push(u);});return a;})(),
   // Halka açık FOSSGIS servisleri (kota/erişim DOĞRULANMALI; üretimde kendi Valhalla/OSRM sunucunuz önerilir)
   routeFoot:'https://routing.openstreetmap.de/routed-foot/route/v1/foot/',
   routeCar:'https://routing.openstreetmap.de/routed-car/route/v1/driving/',
@@ -6520,6 +6525,25 @@ function $(i){return document.getElementById(i);}
 function jf(u,ms,o){var c=new AbortController(),t=setTimeout(function(){c.abort();},ms||15000);
   return fetch(u,Object.assign({signal:c.signal},o||{})).then(function(r){clearTimeout(t);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();},
   function(e){clearTimeout(t);throw new Error(e.name==='AbortError'?'zaman aşımı':(e.message||'ağ hatası'));});}
+
+/* Overpass: POST + metin okuma. Sunucu yoğun/limitliyken XML/HTML hata sayfası döner; r.json() bunu
+   "Unexpected token '<'" ile patlatıyordu. Artık metin kontrol edilir ve anlaşılır hata üretilir. */
+function ovq(ep,q,ms){var c=new AbortController(),t=setTimeout(function(){c.abort();},ms||22000);
+  return fetch(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:'data='+encodeURIComponent(q),signal:c.signal})
+  .then(function(r){clearTimeout(t);return r.text().then(function(tx){var s=(tx||'').trim();
+    if(s.charAt(0)==='{'){try{return JSON.parse(s);}catch(e){throw new Error('bozuk JSON');}}
+    var m=r.status===429||/rate_limited|too many requests/i.test(s)?'istek sınırı (429)':
+      r.status===504||/timed out|timeout|Dispatcher_Client/i.test(s)?'sunucu zaman aşımı':
+      /runtime error|out of memory/i.test(s)?'sunucu sorgu hatası':'sunucu yoğun (XML/HTML yanıt)';
+    throw new Error(m+(r.ok?'':' · HTTP '+r.status));});},
+  function(e){clearTimeout(t);throw new Error(e.name==='AbortError'?'zaman aşımı':(e.message||'ağ hatası'));});}
+function ovAny(q){var eps=CFG.overpass;
+  function round(){return Promise.any(eps.map(function(ep){return ovq(ep,q,22000).then(function(j){
+    if(!j||!Array.isArray(j.elements)||(j.remark&&/runtime error|timed out/i.test(j.remark)))throw new Error('geçersiz yanıt');
+    if(!j.elements.length)throw new Error('boş yanıt');j._ep=ep;return j;});}));}
+  return round().catch(function(ag){var es=((ag&&ag.errors)||[]).map(function(e){return e.message;});
+    if(es.some(function(x){return x==='boş yanıt';}))throw ag;           // gerçekten boş: tekrar deneme
+    return new Promise(function(r){setTimeout(r,2500);}).then(round);});} // geçici yoğunluk: 1 kez daha dene
 
 /* ── 1) Harita: yükleme durumu + otomatik yedek katman ── */
 var stat=null,loaded=false,errs=0,lastOk=Date.now(),hooked=new WeakSet();
@@ -6571,9 +6595,8 @@ function fetchPoi(p,R){var c=ctr(p);if(!c)return Promise.reject(new Error('parse
   var key='dp.poi2:'+c.lat.toFixed(4)+','+c.lng.toFixed(4)+':'+R;
   try{var raw=JSON.parse(localStorage.getItem(key)||'null');if(raw&&raw.items&&raw.items.length&&Date.now()-raw.t<CFG.ttl){S.meta=(raw.meta||'')+' (önbellek)';return Promise.resolve(raw.items.filter(function(x){return !poiBlockedName(x.name,x.lat,x.lon);}));}}catch(e){}
   var a='(around:'+R+','+c.lat+','+c.lng+')';
-  var q='[out:json][timeout:15];(nwr["amenity"~"^(hospital|clinic|pharmacy|dentist|school|kindergarten|bus_station|restaurant|cafe|place_of_worship|bank|atm|fuel)$"]'+a+';nwr["shop"~"^(supermarket|convenience)$"]'+a+';node["highway"="bus_stop"]'+a+';);out center 300;';
-  return Promise.any(CFG.overpass.map(function(ep){return jf(ep+'?data='+encodeURIComponent(q),20000).then(function(j){
-    if(!j||!Array.isArray(j.elements)||(j.remark&&/runtime error|timed out/i.test(j.remark)))throw new Error('geçersiz yanıt');if(!j.elements.length)throw new Error('boş yanıt');j._ep=ep;return j;});}))
+  var q='[out:json][timeout:25];(nwr["amenity"~"^(hospital|clinic|pharmacy|dentist|school|kindergarten|bus_station|restaurant|cafe|place_of_worship|bank|atm|fuel)$"]'+a+';nwr["shop"~"^(supermarket|convenience)$"]'+a+';node["highway"="bus_stop"]'+a+';);out center 300;';
+  return ovAny(q)
   .then(function(j){var seen={},out=[];S.meta=String(j._ep).replace(/^https?:\/\//,'').split('/')[0]+' · ham '+j.elements.length;
     j.elements.forEach(function(e){var t=e.tags||{},ct=catOf(t),la=e.lat||(e.center&&e.center.lat),lo=e.lon||(e.center&&e.center.lon);
       if(!ct||la==null)return;if(poiIsClosed(t,la,lo))return;var sub=SUB[t.amenity||t.shop||t.highway]||CAT[ct][0];
@@ -6583,7 +6606,8 @@ function fetchPoi(p,R){var c=ctr(p);if(!c)return Promise.reject(new Error('parse
     S.meta+=' · sınıflı '+out.length;try{if(out.length)localStorage.setItem(key,JSON.stringify({t:Date.now(),items:out,meta:S.meta}));}catch(x){}return out;},
   function(ag){var es=((ag&&ag.errors)||[]).map(function(e){return e.message;});
     if(es.some(function(x){return x==='boş yanıt';})){S.meta='sunucu boş yanıt verdi ('+es.length+' sunucu)';return [];}
-    throw new Error('Overpass sunucularına ulaşılamadı ('+es.join(' / ')+')');});}
+    var u=es.filter(function(x,i){return es.indexOf(x)===i;});
+    throw new Error('Overpass sunucularına ulaşılamadı ('+u.join(' / ')+')');});}
 function visible(){var a=S.items.filter(function(x){return x.d<=S.R&&S.cats[x.cat];});
   a.sort(function(x,y){return S.sort==='ad'?x.name.localeCompare(y.name,'tr'):S.sort==='tur'?(x.cat.localeCompare(y.cat)||x.d-y.d):x.d-y.d;});return a;}
 function dTxt(x){return x.d<=5?'Parselde':x.d>=1000?(x.d/1000).toFixed(2)+' km':x.d+' m';}
