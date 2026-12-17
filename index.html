@@ -5450,6 +5450,51 @@ function tplNiceRings(rMax){            // 3 halka; dış halka ≈ en uzak öne
 }
 
 /* ── Plan (zaman çizelgesi + kamera) ───────────────────────────── */
+/* ── ①c YAKIN NOKTALAR: parsel odağı sonrası anlık mesafe çubuğu sahnesi (fotoğrafsız) ── */
+var TPL_BAR_CAT=[
+  ['🕌','İbadethane','amenity','place_of_worship',5000],
+  ['🛍️','AVM','shop','mall',15000],
+  ['🛒','Market','shop','supermarket',5000],
+  ['🏫','Okul','amenity','school',5000]
+];
+async function tplBarsFetch(c,p,places){
+  var q='('+TPL_BAR_CAT.map(function(k){ return 'nwr["'+k[2]+'"="'+k[3]+'"](around:'+k[4]+','+c.lat+','+c.lng+');'; }).join('')+');out center 400;';
+  var els=await tplOv(q).catch(function(){ return null; }), out=[];
+  function dist(x){ var d=p?distToParcel(p,x.lat,x.lng):null; return d==null?haversine(c.lat,c.lng,x.lat,x.lng):d; }
+  TPL_BAR_CAT.forEach(function(k){
+    var best=null;
+    (els||[]).forEach(function(e){
+      if(!e.tags||e.tags[k[2]]!==k[3]) return;
+      var pt=tplElPoint(e,c,false); if(!pt) return;    // kapalı / kara listedeki tesisler elenir
+      var d=dist(pt); if(!best||d<best.d) best={ic:k[0],ad:pt.name,d:d};
+    });
+    if(best) out.push(best);
+  });
+  var ic={hospital:'🏥',airport:'✈️',beach:'🏖️',center:'🏙️'};
+  (places||[]).filter(function(x){ return ic[x.type]&&x.name; }).map(function(x){ return {ic:ic[x.type],ad:x.name,d:dist(x)}; })
+    .sort(function(a,b){ return a.d-b.d; }).slice(0,2).forEach(function(x){ out.push(x); });
+  return out.sort(function(a,b){ return a.d-b.d; }).slice(0,6);
+}
+function tplBarsDraw(ctx,g,list,lt,dur){
+  var u=g.u, W=CFR.W, H=CFR.H, rh=92*u, pw=W-72*u, ph=86*u+list.length*rh, x=36*u, y=H-ph-90*u;
+  var max=Math.max.apply(null,list.map(function(i){ return i.d; }))||1;
+  var a=tplC01((lt-0.6)/0.4)*tplC01((dur-lt)/0.5); if(a<=0) return;
+  ctx.save(); ctx.globalAlpha=a; ctx.textBaseline='middle';
+  ctx.fillStyle='rgba(8,20,32,.86)'; tplRR(ctx,x,y,pw,ph,28*u); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.textAlign='left'; ctx.font='800 '+34*u+'px '+TPL_F; ctx.fillText('Yakındaki önemli noktalar',x+30*u,y+46*u);
+  list.forEach(function(it,i){
+    var k=tplC01((lt-0.9-i*0.22)/1.6), e=1-Math.pow(1-k,3), ry=y+86*u+i*rh, bx=x+112*u, bw=pw-142*u;
+    ctx.globalAlpha=a*tplC01((lt-0.8-i*0.22)/0.3);
+    ctx.font=46*u+'px '+TPL_F; ctx.textAlign='center'; ctx.fillStyle='#fff'; ctx.fillText(it.ic,x+62*u,ry+40*u);
+    ctx.font='800 '+30*u+'px '+TPL_F; ctx.textAlign='right'; ctx.fillStyle='#5eead4'; ctx.fillText(tplKm(it.d*e)||'0 m',bx+bw,ry+24*u);
+    var ad=it.ad; ctx.font='600 '+29*u+'px '+TPL_F; ctx.textAlign='left'; ctx.fillStyle='#fff';
+    if(ctx.measureText(ad).width>bw-170*u){ while(ad.length>3&&ctx.measureText(ad+'…').width>bw-170*u) ad=ad.slice(0,-1); ad+='…'; }
+    ctx.fillText(ad,bx,ry+24*u);
+    ctx.fillStyle='rgba(255,255,255,.14)'; tplRR(ctx,bx,ry+54*u,bw,14*u,7*u); ctx.fill();
+    var f=bw*(it.d/max)*e; if(f>0){ ctx.fillStyle='#10b981'; tplRR(ctx,bx,ry+54*u,Math.max(14*u,f),14*u,7*u); ctx.fill(); }
+  });
+  ctx.restore();
+}
 function tplBuildPlan(T){
   var cfg=TPL_CFG, W=T.W, H=T.H, k=T.k, segs=[], t=0;
   function wp(ll,z,fy){ var w=tplWorld(ll.lat,ll.lng); return {wx:w.x,wy:w.y,z:tplClamp(z,3,20),fy:fy||0}; }
@@ -5488,6 +5533,10 @@ function tplBuildPlan(T){
     sc.intro.push({t0:0,t1:t,g:G[0]||null});
   }
   sc.introEnd=t;
+if(T.bars&&T.bars.length){   // parsel odağı bitti: kamera parseli yukarı alır, sonunda aynı kadraja döner
+var b0={wx:cur.wx,wy:cur.wy,z:cur.z,fy:cur.fy}, bu=wp(cen,Math.max(13.5,zTight-1.2),-0.2), bs=cfg.barSec;
+sc.barT0=t; cur=add(bs*0.18,cur,bu,eFly,false); cur=add(bs*0.68,cur,{wx:bu.wx,wy:bu.wy,z:bu.z+0.12,fy:bu.fy},eDrift,false); cur=add(bs*0.14,cur,b0,eFly,false); sc.barT1=t;
+}
   // ①b 3D VR 360° havada dönüş (2D canvas perspektif/yörünge simülasyonu): tarama + m² bittikten SONRA, diğer sahnelerden ÖNCE
   if(G.length>1){ cur=add(1.0,cur,wp(cen,Math.max(14,zTight-0.45),0.06),eFly,true); }
   sc.orbT0=t;
@@ -5543,6 +5592,7 @@ function tplBuildPlan(T){
    • Sahne dizisi < 30 sn ise kayıt ERKEN KAPANMAZ: önce 360° yörünge, sonra son sahne akıcı hareketle uzatılır.
    • Sahne dizisi > 60 sn ise tüm süreler orantılı sıkıştırılır; yine de aşarsa 60. sn'de kesin durdurma uygulanır. */
 var TPL_DUR_KEYS=['introSec','flySec','holdSec','isoFly','isoHold','sumFly','sumHold','orbSec','ecapFly','ecapHold','ecapCardSec','outFly','outHold'];
+TPL_CFG.barSec=6; TPL_DUR_KEYS.push('barSec');   // süre kilidi bu sahneyi de ölçekler
 function tplBuildPlanLocked(T){
   var cfg=TPL_CFG, mn=cfg.minSec, mx=cfg.maxSec, base={}, P, i, f=1;
   TPL_DUR_KEYS.forEach(function(k){ base[k]=cfg[k]; });
@@ -6269,6 +6319,10 @@ function tplDraw(t){
     tplHeader(ctx,g,tplC01((lt0-0.2)/0.6)*(keep?1:tplC01((dur-0.1-lt0)/0.5)));
     TPL.tagCen=null; TPL.areaTxt=sv[0]; TPL.hdrR=sv[1]; TPL.hdrL=sv[2];
   });
+if(sc.barT0!=null&&t>=sc.barT0&&t<sc.barT1){
+if(sc.intro.length===1) tplAreaTag(ctx,g,1,1,true);
+tplBarsDraw(ctx,g,TPL.bars,t-sc.barT0,sc.barT1-sc.barT0);
+}
   // ②b 3D VR 360° yörünge katmanı (m² etiketi, başlık, pusula)
   if(sc.orbT0!=null&&t>=sc.orbT0&&t<sc.orbT1) tplOrbitOverlay(ctx,g,t);
   // ② önemli yerler (kartlar)
@@ -6373,6 +6427,9 @@ async function tplPrepare(){
   if(!TPL.places.length) info2('ℹ️ Çevredeki önemli yerler alınamadı — şablon, parsel + halkalarla devam ediyor');
   if(!TPL.iso) info2('ℹ️ İzokron servisi yanıt vermedi — yalnızca mesafe halkaları çizilecek');
   TPL.places.forEach(function(pl){ pl.d0=haversine(TPL.c.lat,TPL.c.lng,pl.lat,pl.lng); });
+tplSay('Yakın noktalar aranıyor…');
+TPL.bars=await tplBarsFetch(TPL.c,(!group||group.length===1)?p:null,TPL.places); if(CFR.state!=='starting') return false;
+if(!TPL.bars.length) info2('ℹ️ Yakın nokta verisi alınamadı — mesafe çubuğu sahnesi atlanacak');
   tplCalcRadii(TPL);
   if(TPL_CFG.photos){ tplSay('Fotoğraflar alınıyor…'); await tplPhotos(TPL); if(CFR.state!=='starting') return false; }
 
