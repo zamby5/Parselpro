@@ -7021,5 +7021,44 @@ window.doPDF=async function(){
   };
 })();
 </script>
+<script id="esri-native-zoom">
+/* Esri uydu: konumda karo yoksa "Map data not yet available" yerine mevcut en yakın seviye büyütülür (ekran + video). */
+(function(){
+  var cache={}, seq=0;
+  function layers(){
+    var out=[];
+    Object.keys(window._lyrs||{}).forEach(function(k){
+      var g=window._lyrs[k];
+      (g&&g.eachLayer?g:L.layerGroup([g])).eachLayer(function(l){ if(l&&l._url&&l._url.indexOf('World_Imagery')>-1) out.push(l); });
+    });
+    return out;
+  }
+  async function maxZ(url,c){
+    var key=c.lat.toFixed(3)+','+c.lng.toFixed(3);
+    if(cache[key]) return cache[key];
+    for(var z=18;z>=12;z--){
+      var p=map.project(c,z).divideBy(256).floor();
+      var u=url.replace('{z}',z).replace('{y}',p.y).replace('{x}',p.x)+'?blankTile=false';
+      var r=await fetch(u);
+      if(r.ok) return cache[key]=z;
+      if(r.status!==404) return null;
+    }
+    return null;
+  }
+  async function check(){
+    var ls=layers(); if(!ls.length||map.getZoom()<13) return;
+    var n=++seq, c=(typeof geoLyrs!=='undefined'&&geoLyrs.length)?L.featureGroup(geoLyrs.map(function(e){return e.l;})).getBounds().getCenter():map.getCenter();
+    try{
+      var z=await maxZ(ls[0]._url,c);
+      if(z===null||n!==seq) return;
+      ls.forEach(function(l){ if(l.options.maxNativeZoom!==z){ l.options.maxNativeZoom=z; if(l._map) l.redraw(); } });
+    }catch(e){ console.warn('[Esri zoom]',e); }
+  }
+  var t=setInterval(function(){
+    if(typeof map==='undefined'||!map||!window._lyrs) return;
+    clearInterval(t); map.on('moveend',check); check();
+  },500);
+})();
+</script>
 </body>
 </html>
