@@ -3764,6 +3764,174 @@ function pnSave(p){
   };
 })();
 </script>
+<script id="plannote-c">
+'use strict';
+/* Plan notları (C kapsamı): yerel okuma + bölge seçimi + isteğe bağlı AI özeti ve OCR. plannote-module'ü genişletir. */
+(function(){
+if(typeof pnSave!=='function'||typeof ecapSectionHtml!=='function') return;
+var S=null, AI_MAX=6500, OCR_MAX=20, AI_K=['kaks','taks','katAdedi','hmax','gabari','nizamTipi','onCekme','yanCekme','arkaCekme'];
+var BTN='padding:8px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#111;font-weight:700';
+var SEL='width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#111';
+function $(id){ return document.getElementById(id); }
+function E(s){ return ecapEsc(String(s)); }
+function alive(s){ return S===s&&!!$('pnModal'); }
+function script(src){ return new Promise(function(ok,no){ var x=document.createElement('script'); x.src=src; x.onload=ok; x.onerror=function(){ x.remove(); no(new Error('Kitaplık yüklenemedi (internet bağlantısı)')); }; document.head.appendChild(x); }); }
+function ocrFix(t){ return t.replace(/(^|[^A-Za-zÇĞİÖŞÜçğıöşü])([0-9OoIl]+(?:[.,][0-9OoIl]+)*)(?![A-Za-zÇĞİÖŞÜçğıöşü])/g,function(m,a,n){ return /\d/.test(n)?a+n.replace(/[Oo]/g,'0').replace(/[Il]/g,'1'):m; }); }
+
+async function read(files){
+  var p=ecapCur(); if(!p){ ecapMsg('Önce bir parsel seçin','err'); return; }
+  var s=S={p:p,pages:[],ocr:[],ai:[],reg:null,stop:false,busy:false};
+  pnModal('<div id="pcProg">Belge okunuyor…</div><button id="pcX" style="'+BTN+';margin-top:8px">Vazgeç</button>'); $('pcX').onclick=pnClose;
+  try{
+    var no=0;
+    for(var f of files){
+      if(f.size>PN_MAX_BYTES) throw new Error(f.name+' 100 MB sınırını aşıyor');
+      if(/^image\//.test(f.type)){ s.ocr.push({p:++no,file:f}); continue; }
+      await ecapLoadPdfJs();
+      var doc=await window.pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+      for(var i=1;i<=doc.numPages&&no<PN_MAX_PAGES;i++){
+        if(!alive(s)) return;
+        var pg=await doc.getPage(i), tc=await pg.getTextContent(), t='', y=null;
+        tc.items.forEach(function(it){ var ny=it.transform[5]; t+=(y!==null&&Math.abs(y-ny)>2?'\n':' ')+it.str; y=ny; });
+        no++;
+        if(t.replace(/\s/g,'').length>20) s.pages.push({p:no,s:t}); else s.ocr.push({p:no,doc:doc,n:i});
+        $('pcProg').textContent='Sayfa '+i+' / '+doc.numPages;
+      }
+    }
+    if(!alive(s)) return;
+    s.name=Array.from(files).map(function(f){ return f.name; }).join(', ');
+    show(s);
+  }catch(e){ console.warn('[Plan notları]',e); if(S===s){ pnClose(); ecapMsg('⚠️ Belge okunamadı: '+e.message,'err'); } }
+}
+
+/* Bölge: başlık satırından bir sonraki bölge başlığına kadar */
+function regions(s){
+  s.pages.sort(function(a,b){ return a.p-b.p; });
+  var b=pnBuild(s.pages), map={}, list=[], cur;
+  function get(title){ var k=ecapN(title); if(!map[k]){ map[k]={title:title,genel:/genel (hukum|esas|ilke)/.test(k),idx:[]}; list.push(map[k]); } return map[k]; }
+  cur=get('Bölge başlığı öncesi');
+  b.lines.forEach(function(l,i){
+    var name=l.t.replace(/^[\dIVX.\-) ]+/,'').replace(/[:\s]+$/,'');
+    if(name.length<=80&&pnIsHead(l.t,l.n)&&/(alan(lar)?i|bolge(si|leri)|genel (hukumler|esaslar|ilkeler))$/.test(ecapN(name))) cur=get(name);
+    cur.idx.push(i);
+  });
+  s.L=b.lines; s.list=list.filter(function(r){ return r.idx.length; });
+}
+function scope(s){ var out=[]; s.list.forEach(function(r,i){ if(s.reg==='all'||String(i)===s.reg||r.genel) r.idx.forEach(function(j){ out.push({l:s.L[j],genel:r.genel&&String(i)!==s.reg}); }); }); return out; }
+
+function rows(s){
+  var out=[], seen={}, oz=0, ocrP={};
+  s.pages.forEach(function(x){ if(x.ocr) ocrP[x.p]=1; });
+  scope(s).forEach(function(o){
+    var l=o.l; if(l.n.length>800) return;
+    var found=pnExtract(l.n);
+    if(PN_OZEL.test(l.n)&&l.n.length<=400&&oz<10){ oz++; found.push({k:'ozel',v:l.t.slice(0,200)}); }
+    found.forEach(function(c){
+      var key=c.k+'|'+c.v+'|'+l.p; if(seen[key]) return; seen[key]=1;
+      out.push({k:c.k,v:c.v,kind:typeof c.v==='number'?'num':'text',page:l.p,madde:'',snip:l.t.slice(0,170),genel:o.genel,ocr:!!ocrP[l.p]});
+    });
+  });
+  s.ai.forEach(function(a){ out.push(a); });
+  out.sort(function(a,b){ return PN_ORDER.indexOf(a.k)-PN_ORDER.indexOf(b.k); });
+  var cur=s.p.eCap||{};
+  out.forEach(function(r){
+    var g=PN_GRP[r.k], mev=g&&cur[g]?cur[g][r.k]:null;
+    r.multi=out.some(function(o){ return o.k===r.k&&String(o.v)!==String(r.v); });
+    r.diff=mev!=null&&mev!==''&&String(mev)!==String(r.v); r.mev=mev;
+    r.checked=AI_K.indexOf(r.k)>=0&&!r.multi&&!r.diff&&!r.genel&&!r.ocr&&!r.ai&&out.findIndex(function(o){ return o.k===r.k; })===out.indexOf(r);
+  });
+  return out;
+}
+
+function show(s){
+  regions(s);
+  var fn=(s.p.eCap&&s.p.eCap.fonksiyon)||'';
+  if(s.reg===null||(s.reg!=='all'&&!s.list[s.reg])){
+    var i=s.list.findIndex(function(r){ var n=ecapN(r.title); return !r.genel&&PN_STEM[fn]&&PN_STEM[fn].test(n)&&!(PN_NEG[fn]&&PN_NEG[fn].test(n)); });
+    s.reg=i<0?'all':String(i);
+  }
+  PN.name=s.name; PN.rows=rows(s);
+  var h='<b>📑 Plan notları</b><div style="font-size:11px;color:#64748b;word-break:break-all">'+E(s.name)+' · '+s.pages.length+' sayfa okundu</div>'
+   +'<label style="font-size:11px">Bölge<select id="pcReg" style="'+SEL+'"><option value="all">Tüm belge</option>'+s.list.map(function(r,i){ return '<option value="'+i+'">'+E(r.title)+'</option>'; }).join('')+'</select></label>'
+   +'<label style="font-size:11px">İmar fonksiyonu<select id="pnFn" style="'+SEL+'"><option value="">Seçiniz</option>'+ECAP_FUNCS.map(function(x){ return '<option'+(x===fn?' selected':'')+'>'+E(x)+'</option>'; }).join('')+'</select></label>'
+   +'<label style="font-size:11px;display:block;margin:4px 0"><input type="checkbox" id="pnWFn"> İmar fonksiyonunu da yaz</label>';
+  if(s.ocr.length) h+='<div style="border:1px solid #f59e0b;border-radius:8px;padding:8px;margin:6px 0;font-size:11px">'+s.ocr.length+' sayfada metin katmanı yok.<br>En çok <input id="pcMax" type="number" min="1" max="'+OCR_MAX+'" value="'+Math.min(10,s.ocr.length)+'" style="width:52px"> sayfa <button id="pcOcr" style="'+BTN+'">OCR ile oku</button> <button id="pcStop" style="'+BTN+'" hidden>Durdur</button><div id="pcOs"></div></div>';
+  PN.rows.forEach(function(r,i){
+    var why=[r.ai&&'AI önerisi',r.multi&&'birden çok değer',r.diff&&'e-Çap’ta farklı: '+r.mev,r.genel&&'genel hüküm',r.ocr&&'OCR okuması'].filter(Boolean).join(' · ');
+    h+='<div style="border-top:1px solid #e2e8f0;padding:6px 0;font-size:11px"><label><input type="checkbox" id="pnC'+i+'"'+(r.checked?' checked':'')+'> <b>'+E(PN_LABEL[r.k])+'</b></label> · s.'+r.page
+      +'<input id="pnV'+i+'" value="'+E(r.kind==='num'?ecapF(r.v):r.v)+'" style="'+SEL+';padding:5px">'+(why?'<div style="color:#b45309">'+E(why)+'</div>':'')+'<i style="color:#64748b">“'+E(r.snip)+'”</i></div>';
+  });
+  if(!PN.rows.length) h+='<div style="font-size:12px;color:#b45309">Bu bölgede değer bulunamadı.</div>';
+  h+='<div id="pnErr" style="color:#dc2626;font-size:11px"></div><div id="pcAiS" style="font-size:11px"></div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button id="pcAi" style="'+BTN+'">AI özeti</button><button id="pcX" style="'+BTN+'">Vazgeç</button><button id="pcOk" style="'+BTN+';background:#065F46;color:#fff">Uygula</button></div>';
+  pnModal(h);
+  $('pcReg').value=s.reg; $('pcReg').onchange=function(){ s.reg=this.value; s.ai=[]; show(s); };
+  $('pcX').onclick=pnClose;
+  $('pcOk').onclick=function(){ pnSave(s.p); if(!$('pnModal')) ecapEdit(false); };
+  $('pcAi').onclick=function(){ aiAsk(s); };
+  if(s.ocr.length){ $('pcOcr').onclick=function(){ ocr(s); }; $('pcStop').onclick=function(){ s.stop=true; this.textContent='Sayfa bitince duracak'; }; }
+}
+
+async function ocr(s){
+  if(s.busy) return; s.busy=true; s.stop=false;
+  var n=Math.max(1,Math.min(OCR_MAX,parseInt($('pcMax').value,10)||1,s.ocr.length)), done=0, t0=Date.now(), w;
+  ['pcOcr','pcReg','pcAi','pcOk'].forEach(function(id){ $(id).disabled=true; }); $('pcStop').hidden=false; $('pcOs').textContent='OCR hazırlanıyor…';
+  try{
+    if(!window.Tesseract) await script('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    w=await window.Tesseract.createWorker('tur');
+    while(done<n&&!s.stop&&alive(s)){
+      var q=s.ocr[0], src=q.file;
+      $('pcOs').textContent='Sayfa '+q.p+' ('+(done+1)+'/'+n+')'+(done?' · kalan ~'+Math.ceil((Date.now()-t0)/done*(n-done)/1000)+' sn':'');
+      if(q.doc){ var pg=await q.doc.getPage(q.n), vp=pg.getViewport({scale:2}); src=document.createElement('canvas'); src.width=vp.width; src.height=vp.height; await pg.render({canvasContext:src.getContext('2d'),viewport:vp}).promise; }
+      var r=await w.recognize(src);
+      s.pages.push({p:q.p,s:ocrFix(r.data.text),ocr:true}); s.ocr.shift(); done++;
+    }
+  }catch(e){ console.warn('[OCR]',e); ecapMsg('OCR hatası: '+((e&&e.message)||e),'err'); }
+  if(w) await w.terminate();
+  s.busy=false; if(alive(s)) show(s);
+}
+
+function aiAsk(s){
+  var txt='';
+  scope(s).forEach(function(o){ if(!/taks|kaks|emsal|\bkat\b|katli|yencok|h ?max|gabari|nizam|cekme|bahce/.test(o.l.n)) return; var line='[s.'+o.l.p+'] '+o.l.t+'\n'; if(txt.length+line.length<=AI_MAX) txt+=line; });
+  if(!txt){ $('pcAiS').textContent='Gönderilecek ilgili satır yok.'; return; }
+  if(!KEYS.groq&&!KEYS.worker){ $('pcAiS').textContent='Groq anahtarı veya Worker adresi tanımlı değil (Ayarlar > API Anahtarları).'; return; }
+  $('pcAiS').innerHTML=txt.length+' karakter, yaklaşık '+Math.ceil(txt.length/3+200)+' giriş token’ı (+ en çok 800 yanıt). <button id="pcSend" style="'+BTN+'">Onayla ve gönder</button>';
+  $('pcSend').onclick=function(){ aiSend(s,txt); };
+}
+async function aiSend(s,txt){
+  var reg=s.reg, prompt='İmar plan notu satırlarından yapılaşma değerlerini çıkar. Uydurma. Yalnızca JSON: {"degerler":[{"alan":"'+AI_K.join('|')+'","deger":"","alinti":"metinden birebir"}]}\n\n'+txt, out;
+  $('pcSend').disabled=true; $('pcAiS').append(' Bekleniyor…');
+  try{
+    if(KEYS.worker){
+      var w=await _fetchJsonSafe(KEYS.worker.replace(/\/+$/,'')+'/parcel-analysis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'full',prompt:prompt,parcel:{il:s.p.il,ilce:s.p.ilce,mahalle:s.p.mahalle,ada:s.p.ada,parsel:s.p.parsel,alan:s.p.alan}})});
+      if(!w.r.ok) throw new Error(_aiErrMsg(w.d,w.r.status)); out=(w.d&&w.d.reply)||'';
+    }else{
+      var g=await _fetchJsonSafe('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+KEYS.groq},body:JSON.stringify({model:_groqModels()[0],max_tokens:800,temperature:0,response_format:{type:'json_object'},messages:[{role:'user',content:prompt}]})});
+      if(!g.r.ok) throw new Error(_aiErrMsg(g.d,g.r.status)); out=g.d.choices[0].message.content;
+    }
+    if(!alive(s)||s.reg!==reg) return;
+    var list=JSON.parse(String(out).match(/\{[\s\S]*\}/)[0]).degerler||[], drop=0;
+    var lines=txt.split('\n').filter(Boolean).map(function(x){ var m=x.match(/^\[s\.(\d+)\] (.*)$/); return {p:+m[1],t:m[2]}; });
+    s.ai=[];
+    list.forEach(function(a){
+      var q=String(a.alinti||'').trim(), num=a.alan!=='nizamTipi', v=num?ecapNum(a.deger):String(a.deger||'').trim();
+      var hit=q&&lines.find(function(l){ return l.t.indexOf(q)>=0; });
+      var inQ=num?(q.match(/\d+(?:[.,]\d+)?/g)||[]).some(function(n){ n=ecapNum(n); return n===v||(a.alan==='taks'&&n/100===v); }):!!v&&ecapN(q).indexOf(ecapN(v))>=0;
+      if(AI_K.indexOf(a.alan)<0||!hit||v===null||!inQ||(num&&(v<PN_LIM[a.alan][0]||v>PN_LIM[a.alan][1]))){ drop++; return; }
+      s.ai.push({k:a.alan,v:v,kind:num?'num':'text',page:hit.p,madde:'',snip:q,ai:true});
+    });
+    show(s); $('pcAiS').textContent='AI: '+s.ai.length+' öneri eklendi, '+drop+' doğrulanamayan atıldı.';
+  }catch(e){ if(alive(s)) $('pcAiS').textContent='AI hatası: '+e.message; }
+}
+
+window.pnOnFile=function(inp){ var f=Array.from((inp&&inp.files)||[]); inp.value=''; if(f.length) read(f); };
+var prev=ecapSectionHtml;
+ecapSectionHtml=function(p){
+  return prev(p).replace('📋 Plan Notu ile Oku','📑 Plan notları').replace('accept=".pdf,application/pdf"','accept=".pdf,application/pdf,image/*" multiple')
+    .replace('PDF’in tüm sayfaları tarayıcıda okunur (kota harcamaz).','PDF veya fotoğraf yükleyin; okuma cihazda yapılır (kota harcamaz).');
+};
+})();
+</script>
 <script id="cfr-module">
 /* ═══════════════════════════════════════════════════════════════════
    CFR — Tam Ekran Temiz Kayıt Modülü
@@ -6831,6 +6999,26 @@ window.doPDF=async function(){
   ip.addEventListener('touchstart',function(e){var t=e.touches[0];x0=t.clientX;y0=t.clientY;},{passive:true});
   ip.addEventListener('touchend',function(e){var t=e.changedTouches[0];if(t.clientX-x0>70&&Math.abs(t.clientY-y0)<60)closeInfo();},{passive:true});
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&ip.classList.contains('open'))closeInfo();});
+})();
+</script>
+<script id="zoom-toggle">
+/* 🎯 aç/kapat: ilk basışta parsele yaklaşır, tekrar basınca önceki görünüme döner. */
+(function(){
+  var b=document.querySelector('[onclick="fitParcels()"]'), prev=null;
+  if(!b) return;
+  b.onclick=function(){
+    if(!map||!geoLyrs.length) return;
+    var bounds=L.featureGroup(geoLyrs.map(function(e){return e.l;})).getBounds();
+    var pad=L.point(80,80), z=map.getBoundsZoom(bounds,false,pad), c=bounds.getCenter();
+    var zoomed=Math.abs(map.getZoom()-z)<0.6&&map.latLngToContainerPoint(c).distanceTo(map.getSize().divideBy(2))<40;
+    if(zoomed){
+      if(prev) map.setView(prev.c,prev.z); else map.setView(c,z-3);
+      prev=null; b.title='Parsele Odaklan';
+    }else{
+      prev={c:map.getCenter(),z:map.getZoom()};
+      fitParcels(); b.title='Önceki Görünüme Dön';
+    }
+  };
 })();
 </script>
 </body>
