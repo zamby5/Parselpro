@@ -6639,6 +6639,7 @@ async function tplRun(){
     }
   }catch(e){ console.error('[TPL] döngü',e); }
   var late=TPL?TPL.lateTiles:0, bad=TPL?TPL.badTiles:0;
+  if(det||CFR.state==='recording') await kkTail(det,fps,f);   // kapanış kartı (elle durdurmada)
   CFR.tailing=false;
   tplEnd();
   if(CFR.state==='recording') stop('flight-end');
@@ -6662,6 +6663,121 @@ async function tplStartFlow(){
    ═══════════════════════════════════════════════════════════════════════ */
 
 /* ═══ END tpl_module.js ═══ */
+
+/* ═══ KAPANIŞ KARTI (opsiyonel danışman bilgileri) — yalnız ek; kapalıyken akış aynen kalır ═══ */
+var KK_SEC=5, KK_KEY='dp_kapanis', KK_IMG={logo:null,photo:null};
+function kkGet(){ var d={}; try{ d=JSON.parse(localStorage.getItem(KK_KEY))||{}; }catch(e){} return d; }
+function kkHas(d){ return !!(d&&d.on&&(d.name||d.phone||d.office||d.logo||d.photo)); }
+function kkImg(src){ return new Promise(function(res){ if(!src) return res(null); var i=new Image(); i.onload=function(){ res(i); }; i.onerror=function(){ res(null); }; i.src=src; }); }
+async function kkLoad(d){ KK_IMG.logo=await kkImg(d.logo); KK_IMG.photo=await kkImg(d.photo); }
+function kkFont(x,w,s){ x.font=w+' '+s+"px 'Inter','Segoe UI','Noto Sans',Arial,sans-serif"; }
+function kkFit(x,t,mw,w,s,min){   // küçült, gerekirse alt satıra geç; asla kesme
+  while(s>min){ kkFont(x,w,s); if(x.measureText(t).width<=mw) return {s:s,l:[t]}; s-=2; }
+  kkFont(x,w,s); var L=['']; t.split(' ').forEach(function(k){ var n=(L[L.length-1]+' '+k).trim(); if(x.measureText(n).width>mw&&L[L.length-1]) L.push(k); else L[L.length-1]=n; });
+  return {s:s,l:L};
+}
+function kkCard(x,W,H,d,img){
+  var it=[], mw=900;
+  function add(h,gap,f){ it.push({h:h,gap:gap,f:f}); }
+  function rr(a,b,w,h,r){ x.beginPath(); x.moveTo(a+r,b); x.arcTo(a+w,b,a+w,b+h,r); x.arcTo(a+w,b+h,a,b+h,r); x.arcTo(a,b+h,a,b,r); x.arcTo(a,b,a+w,b,r); x.closePath(); }
+  function text(t,w,s,min,col,gap){ var r=kkFit(x,t,mw,w,s,min), lh=r.s*1.2; add(r.l.length*lh,gap,function(y){ kkFont(x,w,r.s); x.fillStyle=col; r.l.forEach(function(l,i){ x.fillText(l,540,y+i*lh+r.s*0.95,mw); }); }); }
+  x.save(); x.setTransform(W/1080,0,0,H/1920,0,0); x.globalAlpha=1; x.shadowBlur=0; x.shadowColor='transparent'; if('filter' in x) x.filter='none';
+  x.fillStyle='#06291f'; x.fillRect(0,0,1080,1920); x.textAlign='center'; x.textBaseline='alphabetic';
+  if(img.logo) add(230,0,function(y){ x.fillStyle='#fff'; rr(290,y,500,230,28); x.fill(); var i=img.logo, k=Math.min(440/i.width,170/i.height), w=i.width*k, h=i.height*k; x.drawImage(i,540-w/2,y+115-h/2,w,h); });
+  if(img.photo) add(440,90,function(y){ var i=img.photo, k=Math.max(440/i.width,440/i.height); x.save(); x.beginPath(); x.arc(540,y+220,215,0,7); x.clip(); x.drawImage(i,540-i.width*k/2,y+220-i.height*k/2,i.width*k,i.height*k); x.restore(); x.strokeStyle='#b8860b'; x.lineWidth=10; x.beginPath(); x.arc(540,y+220,220,0,7); x.stroke(); });
+  if(d.name) text(d.name,'800',92,56,'#fff',80);
+  if(d.office) text(d.office,'500',52,38,'#b9d8cb',18);
+  if(d.phone){
+    add(4,56,function(y){ x.fillStyle='#b8860b'; x.fillRect(450,y,180,4); });
+    text('Detaylı bilgi için arayınız','700',52,40,'#fff',56);
+    var p=kkFit(x,d.phone,mw-80,'800',82,48);
+    add(150,28,function(y){ x.fillStyle='#fff'; rr(90,y,900,150,75); x.fill(); x.fillStyle='#06291f'; kkFont(x,'800',p.s); x.fillText(d.phone,540,y+75+p.s*0.36,820); });
+  }
+  if(it.length) it[0].gap=0;
+  var y=(1920-it.reduce(function(a,i){ return a+i.h+i.gap; },0))/2;
+  it.forEach(function(i){ y+=i.gap; i.f(y); y+=i.h; });
+  x.restore();
+}
+/* Süre: kart açıkken sahneler en fazla 55 sn, sonuna 5 sn kart (toplam ≤ 60) */
+var _kkPlan=tplBuildPlanLocked;
+tplBuildPlanLocked=function(T){
+  var d=kkGet(); if(!kkHas(d)) return _kkPlan(T);
+  var mx=TPL_CFG.maxSec, P;
+  try{ TPL_CFG.maxSec=mx-KK_SEC; P=_kkPlan(T); } finally { TPL_CFG.maxSec=mx; }
+  P.kk=d; P.body=P.total; P.total=P.body+KK_SEC;
+  return P;
+};
+var _kkDraw=tplDraw;
+tplDraw=function(t){ var P=TPL.P; if(P.kk&&t>=P.body){ TPL.kkFrames=(TPL.kkFrames||0)+1; kkCard(CFR.ctx,CFR.W,CFR.H,P.kk,KK_IMG); return; } _kkDraw(t); };
+var _kkStart=tplStartFlow;
+tplStartFlow=async function(){ await kkLoad(kkGet()); return _kkStart(); };
+/* Elle durdurulursa da kart eklenir (karttayken durdurulduysa kalan süre tamamlanır) */
+async function kkTail(det,fps,f){
+  if(!TPL||!TPL.P||!TPL.P.kk||CFR.state!=='recording') return;
+  var n=Math.round(KK_SEC*fps)-(TPL.kkFrames||0); if(n<=0) return;
+  if(det){
+    for(var i=0;i<n&&CFR.state==='recording';i++,f++){
+      TPL.vt=f/fps; kkCard(CFR.ctx,CFR.W,CFR.H,TPL.P.kk,KK_IMG);
+      var w=0; while(CFR.enc&&CFR.enc.encodeQueueSize>10&&w++<400) await sleep(8);
+      if(CFR.state!=='recording') break;
+      encodeFrame(f); CFR.lastIdx=f; if(i%3===2) await tplYield();
+    }
+  } else {
+    var T0=performance.now(), dur=n/fps;
+    await new Promise(function(done){ (function step(){ if(CFR.state!=='recording'||(performance.now()-T0)/1000>=dur){ done(); return; } kkCard(CFR.ctx,CFR.W,CFR.H,TPL.P.kk,KK_IMG); requestAnimationFrame(step); })(); });
+  }
+}
+/* ── Düzenleme ekranı ── */
+(function(){
+  var anchor=document.getElementById('cfrBtn'); if(!anchor) return;
+  var st=document.createElement('style');
+  st.textContent='#kkOv{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:none;overflow-y:auto;padding:16px;box-sizing:border-box}'
+   +'#kkOv *{box-sizing:border-box;font-family:Inter,Segoe UI,Arial,sans-serif}#kkOv .c{background:#fff;color:#10231c;border-radius:18px;padding:18px;max-width:400px;margin:0 auto}'
+   +'#kkOv h2{margin:0;font-size:18px}#kkOv p{margin:4px 0 8px;font-size:13px;color:#5d6d66}#kkOv label{display:block;font-weight:600;font-size:13px;margin:12px 0 5px}'
+   +'#kkOv input[type=text],#kkOv input[type=tel]{width:100%;border:1px solid #cfd8d3;border-radius:10px;padding:11px;font-size:16px;background:#fff;color:#10231c}'
+   +'#kkOv .r{display:flex;gap:8px;align-items:center}#kkOv .t{width:56px;height:56px;border-radius:10px;background:#d8e0dc;margin-right:auto;object-fit:contain}'
+   +'#kkOv button{border:1px solid #065F46;background:#fff;color:#065F46;border-radius:10px;padding:10px 12px;font-weight:600;font-size:13px;cursor:pointer}'
+   +'#kkOv button.d{border-color:#b42318;color:#b42318}#kkOv button.p{background:#065F46;color:#fff}#kkOv .f{display:flex;gap:8px;margin-top:14px}#kkOv .f button{flex:1}'
+   +'#kkOv .s{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:14px}#kkOv .s input{width:22px;height:22px;accent-color:#065F46}'
+   +'#kkPv{display:none;width:100%;max-width:300px;margin:14px auto 0;border-radius:12px}';
+  document.head.appendChild(st);
+  function img(k,l){ return '<label>'+l+'</label><div class="r"><img class="t" id="kkT_'+k+'" alt=""><button type="button" data-pick="'+k+'">Yükle / Değiştir</button><button type="button" class="d" data-del="'+k+'">Kaldır</button><input type="file" accept="image/*" id="kkF_'+k+'" hidden></div>'; }
+  var ov=document.createElement('div'); ov.id='kkOv';
+  ov.innerHTML='<div class="c"><h2>Kapanış kartı</h2><p>Kayıtlı bilgileriniz her videoda kullanılır. İstediğiniz zaman değiştirebilirsiniz.</p>'
+   +'<label class="s">Videoya ekle<input type="checkbox" id="kkOn"></label>'
+   +'<label for="kkName">Ad soyad</label><input type="text" id="kkName" maxlength="40">'
+   +'<label for="kkPhone">Telefon</label><input type="tel" id="kkPhone" maxlength="20">'
+   +'<label for="kkOffice">Ofis adı</label><input type="text" id="kkOffice" maxlength="70">'
+   +img('logo','Logo')+img('photo','Fotoğraf (isteğe bağlı)')
+   +'<div class="f"><button type="button" id="kkPrev">Ön görüntü</button><button type="button" class="p" id="kkSave">Kaydet</button></div>'
+   +'<div class="f"><button type="button" class="d" id="kkWipe">Tüm bilgileri sil</button><button type="button" id="kkClose">Kapat</button></div>'
+   +'<canvas id="kkPv" width="540" height="960"></canvas></div>';
+  document.body.appendChild(ov);
+  var cur={};
+  function q(i){ return document.getElementById(i); }
+  function thumbs(){ ['logo','photo'].forEach(function(k){ var t=q('kkT_'+k); if(cur[k]) t.src=cur[k]; else t.removeAttribute('src'); }); }
+  function read(){ return {on:q('kkOn').checked,name:q('kkName').value.trim(),phone:q('kkPhone').value.trim(),office:q('kkOffice').value.trim(),logo:cur.logo||'',photo:cur.photo||''}; }
+  function fill(d){ cur={logo:d.logo,photo:d.photo}; q('kkOn').checked=!!d.on; q('kkName').value=d.name||''; q('kkPhone').value=d.phone||''; q('kkOffice').value=d.office||''; thumbs(); q('kkPv').style.display='none'; }
+  async function preview(){ var d=read(), c=q('kkPv'); await kkLoad(d); kkCard(c.getContext('2d'),c.width,c.height,d,KK_IMG); c.style.display='block'; c.scrollIntoView({block:'nearest'}); }
+  function shrink(k,file){   // cihaz hafızası için görsel küçültülür (logo saydamlığı korunur)
+    var u=URL.createObjectURL(file);
+    kkImg(u).then(function(i){ URL.revokeObjectURL(u); if(!i){ info('⚠ Görsel okunamadı — JPG veya PNG seçin'); return; }
+      var s=Math.min(1,600/Math.max(i.width,i.height)), c=document.createElement('canvas'); c.width=Math.max(1,Math.round(i.width*s)); c.height=Math.max(1,Math.round(i.height*s));
+      c.getContext('2d').drawImage(i,0,0,c.width,c.height); cur[k]=k==='logo'?c.toDataURL('image/png'):c.toDataURL('image/jpeg',0.88); thumbs(); });
+  }
+  ['logo','photo'].forEach(function(k){ q('kkF_'+k).onchange=function(){ if(this.files[0]) shrink(k,this.files[0]); this.value=''; }; });
+  ov.addEventListener('click',function(e){ var b=e.target.closest('button'); if(!b) return;
+    if(b.dataset.pick) q('kkF_'+b.dataset.pick).click();
+    if(b.dataset.del){ cur[b.dataset.del]=''; thumbs(); }
+  });
+  q('kkPrev').onclick=preview;
+  q('kkSave').onclick=function(){ try{ localStorage.setItem(KK_KEY,JSON.stringify(read())); ov.style.display='none'; info('✅ Kapanış kartı kaydedildi'); }catch(e){ info('⚠ Kaydedilemedi: cihaz hafızası dolu veya kapalı'); } };
+  q('kkWipe').onclick=function(){ if(!window.confirm('Kapanış kartı bilgileri silinsin mi?')) return; try{ localStorage.removeItem(KK_KEY); }catch(e){} fill({}); };
+  q('kkClose').onclick=function(){ ov.style.display='none'; };
+  var btn=document.createElement('div'); btn.className=anchor.className; btn.id='kkBtn'; btn.textContent='👤'; btn.title='Kapanış kartı bilgileri'; btn.setAttribute('aria-label',btn.title);
+  btn.onclick=function(){ if(CFR.state!=='idle') return; fill(kkGet()); ov.style.display='block'; };
+  anchor.parentNode.insertBefore(btn,anchor.nextSibling);
+})();
 
 window.cfrStart=start;
 window.cfrStop=function(){ stop('api'); };
