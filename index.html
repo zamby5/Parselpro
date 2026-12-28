@@ -7176,5 +7176,233 @@ window.doPDF=async function(){
   },500);
 })();
 </script>
+<!-- ═══ EK MODÜL: ÖLÇÜM + YÜKSEKLİK PROFİLİ (başlangıç) — kaldırmak için bu blok silinir ═══ -->
+<style>
+#dpmPanel{position:absolute;left:8px;right:8px;bottom:8px;max-width:440px;max-height:46%;overflow:auto;z-index:1200;background:#fff;color:#1A2535;border:1px solid #E2E8F0;border-radius:12px;box-shadow:0 8px 40px rgba(0,0,0,.18);padding:10px 12px;font-size:12px;display:none}
+#dpmPanel.on{display:block}
+#dpmPanel .dpm-top{display:flex;gap:6px;align-items:center}
+#dpmPanel .dpm-top b{flex:1;font-size:13px}
+#dpmPanel button{border:1px solid #E2E8F0;background:#F7F5F0;color:#1A2535;border-radius:8px;padding:6px 10px;font:600 11px Inter,Arial,sans-serif;cursor:pointer}
+#dpmPanel .dpm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+#dpmPanel .dpm-grid div{background:#F7F5F0;border-radius:8px;padding:5px 7px;font-weight:700;font-variant-numeric:tabular-nums}
+#dpmPanel .dpm-grid small{display:block;font-weight:500;font-size:9px;color:#64748B}
+#dpmChart{width:100%;height:96px;display:none;margin-top:8px;touch-action:none}
+#dpmNote{margin-top:6px;font-size:10px;color:#64748B;line-height:1.4}
+.dpm-pt{background:#fff;border:3px solid #F59E0B;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+#dpmBtn.on{background:#F59E0B;color:#fff}
+</style>
+<script>
+(function(){
+  var mw=document.getElementById('mw'), tools=document.querySelector('.map-tools');
+  if(!mw||!tools) return;
+  var pts=[], mk=[], line=null, area=null, cursor=null, grp=null, on=false, prof=null, seq=0, timer=null, down=null, dbl=false;
+  var tiles={}, Z=14;
+
+  var btn=document.createElement('div');
+  btn.className='mt2'; btn.id='dpmBtn'; btn.title='Ölç (mesafe, alan, profil)'; btn.setAttribute('aria-label','Ölç'); btn.textContent='📏';
+  tools.appendChild(btn);
+
+  var box=document.createElement('div'); box.id='dpmPanel';
+  box.innerHTML='<div class="dpm-top"><b>Ölçüm</b><button type="button" id="dpmUndo">Geri al</button><button type="button" id="dpmClr">Temizle</button><button type="button" id="dpmX">Kapat</button></div>'
+    +'<div class="dpm-grid" id="dpmVals"></div><canvas id="dpmChart"></canvas><div id="dpmNote"></div>';
+  mw.appendChild(box);
+  var cv=document.getElementById('dpmChart'), vals=document.getElementById('dpmVals'), note=document.getElementById('dpmNote');
+
+  function tr(v,d){ return v.toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+  function cell(k,v){ return '<div><small>'+k+'</small>'+v+'</div>'; }
+  function dist(a,b){ return map.distance(a,b); }
+  function bearing(a,b){
+    var r=Math.PI/180, y=Math.sin((b.lng-a.lng)*r)*Math.cos(b.lat*r),
+        x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lng-a.lng)*r);
+    return (Math.atan2(y,x)/r+360)%360;
+  }
+  function areaM2(p){
+    var lat0=p[0].lat, lng0=p[0].lng, kx=111320*Math.cos(lat0*Math.PI/180), ky=110540, s=0;
+    for(var i=0;i<p.length;i++){ var a=p[i], b=p[(i+1)%p.length];
+      s+=((a.lng-lng0)*kx)*((b.lat-lat0)*ky)-((b.lng-lng0)*kx)*((a.lat-lat0)*ky); }
+    return Math.abs(s)/2;
+  }
+  function crosses(p){
+    function o(a,b,c){ return Math.sign((b.lng-a.lng)*(c.lat-a.lat)-(b.lat-a.lat)*(c.lng-a.lng)); }
+    var n=p.length;
+    for(var i=0;i<n;i++) for(var j=i+2;j<n;j++){
+      if(i===0&&j===n-1) continue;
+      var a=p[i],b=p[i+1],c=p[j],d=p[(j+1)%n];
+      if(o(a,b,c)*o(a,b,d)<0&&o(c,d,a)*o(c,d,b)<0) return true;
+    }
+    return false;
+  }
+  /* Parsel köşesine 14 px yakınsa köşeye yapışır */
+  function snap(ll){
+    var best=null, bd=14, q=map.latLngToContainerPoint(ll);
+    function walk(c){
+      if(typeof c[0]==='number'){ var v=L.latLng(c[1],c[0]), d=q.distanceTo(map.latLngToContainerPoint(v)); if(d<bd){bd=d;best=v;} }
+      else c.forEach(walk);
+    }
+    try{ parcels.forEach(function(p){ walk(p.feature.geometry.coordinates); }); }catch(e){}
+    return best||ll;
+  }
+
+  function draw(){
+    if(line) line.setLatLngs(pts);
+    if(area) area.setLatLngs(pts.length>2?pts:[]);
+  }
+  function stats(){
+    var total=0; for(var i=1;i<pts.length;i++) total+=dist(pts[i-1],pts[i]);
+    var h=cell('Uzunluk',tr(total,2)+' m');
+    h+=cell('Son kenar',pts.length>1?tr(dist(pts[pts.length-2],pts[pts.length-1]),2)+' m':'—');
+    h+=cell('Yön açısı (son kenar)',pts.length>1?tr(bearing(pts[pts.length-2],pts[pts.length-1]),2)+'°':'—');
+    if(pts.length>2) h+=crosses(pts)?cell('Alan','Kenarlar kesişiyor'):cell('Alan',tr(areaM2(pts),0)+' m²')+cell('Çevre',tr(total+dist(pts[pts.length-1],pts[0]),2)+' m');
+    vals.innerHTML=h;
+    return total;
+  }
+  function refresh(){
+    draw(); var total=stats();
+    clearTimeout(timer); seq++; prof=null; cv.style.display='none'; if(cursor) cursor.remove();
+    if(pts.length<2){ note.textContent='Haritaya dokunarak nokta ekleyin. Noktalar sürüklenebilir. Parsel köşesine yakın dokunuş köşeye yapışır.'; return; }
+    note.textContent='Yükseklik verisi alınıyor…';
+    var s=seq; timer=setTimeout(function(){ profile(total,s); },350);
+  }
+
+  /* ── Yükseklik: AWS Terrain Tiles (Terrarium) ── */
+  function tile(x,y){
+    var k=x+'/'+y;
+    if(!tiles[k]) tiles[k]=new Promise(function(ok,no){
+      var im=new Image(), t=setTimeout(function(){ no(new Error('zaman aşımı')); },12000);
+      im.crossOrigin='anonymous';
+      im.onload=function(){ clearTimeout(t); try{ var c=document.createElement('canvas'); c.width=c.height=256; var g=c.getContext('2d'); g.drawImage(im,0,0); ok(g.getImageData(0,0,256,256).data); }catch(e){ no(e); } };
+      im.onerror=function(){ clearTimeout(t); no(new Error('karo yüklenemedi')); };
+      im.src='https://s3.amazonaws.com/elevation-tiles-prod/terrarium/'+Z+'/'+k+'.png';
+    }).catch(function(e){ delete tiles[k]; throw e; });
+    return tiles[k];
+  }
+  function pixel(px,py){
+    return tile(Math.floor(px/256),Math.floor(py/256)).then(function(d){
+      var i=((py%256)*256+(px%256))*4; return d[i]*256+d[i+1]+d[i+2]/256-32768;
+    });
+  }
+  function height(ll){
+    var n=256*Math.pow(2,Z), r=ll.lat*Math.PI/180,
+        x=(ll.lng+180)/360*n-0.5, y=(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n-0.5,
+        x0=Math.floor(x), y0=Math.floor(y), fx=x-x0, fy=y-y0;
+    return Promise.all([pixel(x0,y0),pixel(x0+1,y0),pixel(x0,y0+1),pixel(x0+1,y0+1)]).then(function(z){
+      return (z[0]*(1-fx)+z[1]*fx)*(1-fy)+(z[2]*(1-fx)+z[3]*fx)*fy;
+    });
+  }
+  function backup(s){                       // yedek: Open-Meteo 90 m
+    var part=s.slice(0); 
+    return fetch('https://api.open-meteo.com/v1/elevation?latitude='+part.map(function(q){return q.ll.lat.toFixed(6);}).join(',')
+      +'&longitude='+part.map(function(q){return q.ll.lng.toFixed(6);}).join(','),{signal:AbortSignal.timeout(12000)})
+      .then(function(r){return r.json();}).then(function(j){
+        if(!j.elevation||j.elevation.length!==part.length) throw new Error('yedek veri yok');
+        return j.elevation;
+      });
+  }
+  function samples(total){
+    var n=Math.max(30,Math.min(100,Math.round(total/5)+1)), out=[], i=1, done=0;
+    for(var k=0;k<n;k++){
+      var d=total*k/(n-1);
+      while(i<pts.length-1&&done+dist(pts[i-1],pts[i])<d){ done+=dist(pts[i-1],pts[i]); i++; }
+      var a=pts[i-1], b=pts[i], len=dist(a,b), f=len?Math.min(1,(d-done)/len):0;
+      out.push({d:d,ll:L.latLng(a.lat+(b.lat-a.lat)*f,a.lng+(b.lng-a.lng)*f)});
+    }
+    return out;
+  }
+  function profile(total,s){
+    if(total<1||total>20000){ note.textContent='Profil 1 m ile 20 km arasındaki hatlarda çizilir.'; return; }
+    var sm=samples(total), src='AWS Terrain Tiles (Türkiye’de yaklaşık 30 m)';
+    Promise.all(sm.map(function(q){ return height(q.ll); }))
+      .catch(function(){ src='Open-Meteo, Copernicus 90 m (yedek)'; return backup(sm); })
+      .then(function(z){
+        if(s!==seq) return;
+        sm.forEach(function(q,k){ q.z=z[k]; });
+        prof={s:sm,total:total,min:Math.min.apply(null,z),max:Math.max.apply(null,z)};
+        var diff=z[z.length-1]-z[0], steep=null, W=30;
+        for(var i=0,j=0;i<sm.length;i++){
+          while(j<sm.length-1&&sm[j].d-sm[i].d<W) j++;
+          var run=sm[j].d-sm[i].d; if(run>=W){ var g=Math.abs(sm[j].z-sm[i].z)/run*100; if(steep===null||g>steep) steep=g; }
+        }
+        vals.insertAdjacentHTML('beforeend',cell('Başlangıç / bitiş',tr(z[0],1)+' / '+tr(z[z.length-1],1)+' m')
+          +cell('Min / maks',tr(prof.min,1)+' / '+tr(prof.max,1)+' m')
+          +cell('Kot farkı (bitiş − başlangıç)',tr(diff,1)+' m')
+          +cell('Ortalama eğim (uçtan uca)','%'+tr(Math.abs(diff)/total*100,1))
+          +cell('En dik 30 m',steep===null?'—':'%'+tr(steep,1)));
+        note.textContent='Kaynak: '+src+'. Yaklaşık değerdir; aplikasyon ve hafriyat hesabında kullanılmaz.'+(total<60?' Hat veri çözünürlüğüne göre kısa: eğim güvenilir değil.':'');
+        cv.style.display='block'; chart();
+      })
+      .catch(function(e){ if(s===seq) note.textContent='Yükseklik verisi alınamadı ('+e.message+'). Bağlantıyı kontrol edip bir noktayı yeniden sürükleyin.'; });
+  }
+  function chart(hi){
+    if(!prof) return;
+    var r=window.devicePixelRatio||1, w=cv.clientWidth, h=cv.clientHeight, g=cv.getContext('2d');
+    cv.width=w*r; cv.height=h*r; g.scale(r,r);
+    var pad=Math.max(0.5,(prof.max-prof.min)*0.1), lo=prof.min-pad, up=prof.max+pad, L0=42, B=16;
+    function X(d){ return L0+d/prof.total*(w-L0-4); }
+    function Y(z){ return 6+(up-z)/(up-lo)*(h-6-B); }
+    g.font='10px Inter,Arial'; g.fillStyle='#64748B'; g.strokeStyle='#E2E8F0';
+    [prof.max,(prof.max+prof.min)/2,prof.min].forEach(function(z){ g.beginPath(); g.moveTo(L0,Y(z)); g.lineTo(w,Y(z)); g.stroke(); g.fillText(tr(z,1),2,Y(z)+3); });
+    g.fillText('0 m',L0,h-3); g.textAlign='right'; g.fillText(tr(prof.total,1)+' m',w-2,h-3); g.textAlign='left';
+    g.beginPath(); prof.s.forEach(function(q,i){ g[i?'lineTo':'moveTo'](X(q.d),Y(q.z)); });
+    g.strokeStyle='#0369A1'; g.lineWidth=2; g.stroke();
+    g.lineTo(X(prof.total),h-B); g.lineTo(X(0),h-B); g.closePath(); g.fillStyle='rgba(3,105,161,.15)'; g.fill();
+    if(hi!=null){ var q=prof.s[hi], x=X(q.d), t=tr(q.d,0)+' m · '+tr(q.z,1)+' m';
+      g.beginPath(); g.moveTo(x,6); g.lineTo(x,h-B); g.strokeStyle='#F59E0B'; g.stroke();
+      g.fillStyle='#1A2535'; g.textAlign=x>w/2?'right':'left'; g.fillText(t,x+(x>w/2?-4:4),14); g.textAlign='left'; }
+  }
+  function hover(e){
+    if(!prof) return;
+    var b=cv.getBoundingClientRect(), f=Math.max(0,Math.min(1,(e.clientX-b.left-42)/(b.width-46))), i=Math.round(f*(prof.s.length-1));
+    chart(i);
+    if(!cursor) cursor=L.circleMarker(prof.s[i].ll,{radius:6,color:'#fff',weight:2,fillColor:'#0369A1',fillOpacity:1,interactive:false});
+    cursor.setLatLng(prof.s[i].ll).addTo(map);
+  }
+  cv.addEventListener('pointerdown',hover); cv.addEventListener('pointermove',hover);
+
+  function addPoint(ll){
+    pts.push(ll);
+    var m=L.marker(ll,{draggable:true,zIndexOffset:2000,icon:L.divIcon({className:'dpm-pt',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(grp);
+    m.on('drag',function(){ pts[mk.indexOf(m)]=m.getLatLng(); draw(); stats(); });
+    m.on('dragend',function(){ var i=mk.indexOf(m), v=snap(m.getLatLng()); m.setLatLng(v); pts[i]=v; refresh(); });
+    mk.push(m); refresh();
+  }
+  function undo(){ if(!pts.length) return; pts.pop(); grp.removeLayer(mk.pop()); refresh(); }
+  function clear(){ pts=[]; mk=[]; if(grp) grp.clearLayers(); refresh(); }
+
+  function start(){
+    if(!window.map||!window.L) return;
+    on=true; btn.classList.add('on'); box.classList.add('on');
+    grp=L.layerGroup().addTo(map);
+    area=L.polygon([],{color:'#F59E0B',weight:1,dashArray:'4 4',fillColor:'#fff',fillOpacity:.25,interactive:false}).addTo(map);
+    line=L.polyline([],{color:'#F59E0B',weight:4,interactive:false}).addTo(map);
+    dbl=map.doubleClickZoom.enabled(); map.doubleClickZoom.disable();
+    clear();
+  }
+  function stop(){
+    if(!on) return;
+    on=false; seq++; clearTimeout(timer); btn.classList.remove('on'); box.classList.remove('on');
+    [grp,line,area,cursor].forEach(function(l){ if(l) l.remove(); });
+    grp=line=area=cursor=null; pts=[]; mk=[]; prof=null;
+    if(dbl) map.doubleClickZoom.enable();
+  }
+
+  /* Ölçüm açıkken harita dokunuşu parsel seçmez, nokta ekler (yakalama aşaması) */
+  var mapEl=document.getElementById('map');
+  mapEl.addEventListener('pointerdown',function(e){ down=[e.clientX,e.clientY]; },true);
+  mapEl.addEventListener('click',function(e){
+    if(!on||e.target.closest('.leaflet-control,.leaflet-marker-icon.dpm-pt')) return;
+    e.stopPropagation(); e.preventDefault();
+    if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>8) return;   // harita kaydırma
+    addPoint(snap(map.mouseEventToLatLng(e)));
+  },true);
+  btn.addEventListener('click',function(){ on?stop():start(); });
+  document.getElementById('dpmX').onclick=stop;
+  document.getElementById('dpmUndo').onclick=undo;
+  document.getElementById('dpmClr').onclick=clear;
+  /* Video, PDF ve parsel ekranına dönüşte ölçüm çizgileri çıktıya girmesin */
+  document.addEventListener('click',function(e){ if(e.target.closest('#cfrBtn,[onclick^="doPDF"],[onclick^="goBackToUpload"]')) stop(); },true);
+  window.addEventListener('resize',function(){ if(on) chart(); });
+})();
+</script>
+<!-- ═══ EK MODÜL: ÖLÇÜM + YÜKSEKLİK PROFİLİ (bitiş) ═══ -->
 </body>
 </html>
