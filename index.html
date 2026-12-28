@@ -7404,5 +7404,90 @@ window.doPDF=async function(){
 })();
 </script>
 <!-- ═══ EK MODÜL: ÖLÇÜM + YÜKSEKLİK PROFİLİ (bitiş) ═══ -->
+<!-- ═══ EK MODÜL: 3B ARAZİ GÖRÜNÜMÜ (başlangıç) — kaldırmak için bu blok silinir ═══ -->
+<style>
+#dp3{position:absolute;inset:0;z-index:1300;background:#0f1923;display:none}
+#dp3.on{display:block}
+#dp3Map{position:absolute;inset:0}
+#dp3Bar{position:absolute;left:8px;right:8px;bottom:40px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+#dp3Bar button{border:0;border-radius:9px;padding:10px 14px;font:600 12px Inter,Arial,sans-serif;background:#fff;color:#1A2535;cursor:pointer}
+#dp3Msg{position:absolute;left:8px;right:52px;top:8px;z-index:2;background:rgba(255,255,255,.94);color:#1A2535;border-radius:8px;padding:7px 10px;font:600 11px Inter,Arial,sans-serif;line-height:1.4}
+</style>
+<script>
+(function(){
+  var mw=document.getElementById('mw'), tools=document.querySelector('.map-tools');
+  if(!mw||!tools) return;
+  var V='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl', gl=null, lib=null, ex=1.5, tilted=true, token=0;
+  var btn=document.createElement('div');
+  btn.className='mt2'; btn.id='dp3Btn'; btn.title='3B arazi görünümü'; btn.setAttribute('aria-label','3B görünüm');
+  btn.textContent='3B'; btn.style.fontWeight='800'; tools.appendChild(btn);
+  var box=document.createElement('div'); box.id='dp3';
+  box.innerHTML='<div id="dp3Map"></div><div id="dp3Msg"></div><div id="dp3Bar"><button type="button" id="dp3Tilt">2B</button><button type="button" id="dp3Ex">Abartı 1,5×</button><button type="button" id="dp3Fit">Parsele dön</button><button type="button" id="dp3X">Kapat</button></div>';
+  mw.appendChild(box);
+  var msg=document.getElementById('dp3Msg');
+  function el(id){ return document.getElementById(id); }
+  function info(){ msg.textContent='İki parmakla döndürün ve eğin. Yükseklik abartısı '+String(ex).replace('.',',')+'×. Arazi verisi yaklaşık 30 m; binalar 3B değildir.'; }
+
+  function load(){
+    if(window.maplibregl) return Promise.resolve();
+    if(!lib) lib=new Promise(function(ok,no){
+      var c=document.createElement('link'); c.rel='stylesheet'; c.href=V+'.css'; document.head.appendChild(c);
+      var s=document.createElement('script'); s.src=V+'.js'; s.onload=ok;
+      s.onerror=function(){ s.remove(); lib=null; no(new Error('3B kütüphanesi indirilemedi')); };
+      document.head.appendChild(s);
+    });
+    return lib;
+  }
+  function parcelData(){
+    var p=parcels.find(function(x){return x.id===selId;})||parcels[0];
+    return p?{type:'Feature',properties:{},geometry:p.feature.geometry}:null;
+  }
+  function bounds(f){
+    var b=new maplibregl.LngLatBounds();
+    (function walk(c){ if(typeof c[0]==='number') b.extend([c[0],c[1]]); else c.forEach(walk); })(f.geometry.coordinates);
+    return b;
+  }
+  function fit(){
+    var f=gl&&parcelData(); if(!f) return;
+    var c=gl.cameraForBounds(bounds(f),{padding:70,maxZoom:17.5}); if(!c) return;
+    gl.easeTo({center:c.center,zoom:c.zoom,pitch:tilted?60:0,bearing:tilted?gl.getBearing():0,duration:700});
+  }
+  function close(){
+    token++; box.classList.remove('on');
+    if(gl){ gl.remove(); gl=null; }
+  }
+  function open(){
+    var f=window.map&&parcelData(); if(!f){ try{ntf('⚠ Önce parsel açın','err');}catch(e){} return; }
+    close(); var t=token; box.classList.add('on'); tilted=true; el('dp3Tilt').textContent='2B'; msg.textContent='3B görünüm yükleniyor…';
+    load().then(function(){
+      if(t!==token) return;
+      var b=bounds(f);
+      gl=new maplibregl.Map({container:'dp3Map',center:b.getCenter(),zoom:15.5,pitch:60,bearing:-20,maxPitch:75,
+        style:{version:8,sources:{
+          uydu:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:18,attribution:'Uydu: Esri'},
+          dem:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],tileSize:256,maxzoom:14,encoding:'terrarium',attribution:'Arazi: AWS Terrain Tiles'},
+          parsel:{type:'geojson',data:f}
+        },layers:[
+          {id:'uydu',type:'raster',source:'uydu'},
+          {id:'dolgu',type:'fill',source:'parsel',paint:{'fill-color':'#ffffff','fill-opacity':0.35}},
+          {id:'sinir',type:'line',source:'parsel',paint:{'line-color':'#F59E0B','line-width':3}}
+        ],terrain:{source:'dem',exaggeration:ex}}});
+      gl.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+      gl.on('load',function(){ info(); fit(); });
+      gl.on('error',function(e){ console.warn('[3B]',e&&e.error); msg.textContent='Bazı harita verileri alınamadı. Bağlantıyı kontrol edin.'; });
+    }).catch(function(e){ if(t===token) msg.textContent='3B görünüm açılamadı: '+e.message+'. Kapatıp yeniden deneyin.'; });
+  }
+  btn.addEventListener('click',open);
+  el('dp3X').onclick=close;
+  el('dp3Fit').onclick=fit;
+  el('dp3Tilt').onclick=function(){ if(!gl) return; tilted=!tilted; this.textContent=tilted?'2B':'3B'; fit(); };
+  el('dp3Ex').onclick=function(){
+    var L3=[1,1.5,2,3]; ex=L3[(L3.indexOf(ex)+1)%L3.length]; this.textContent='Abartı '+String(ex).replace('.',',')+'×';
+    if(gl&&gl.isStyleLoaded()!==undefined){ try{ gl.setTerrain({source:'dem',exaggeration:ex}); info(); }catch(e){} }
+  };
+  document.addEventListener('click',function(e){ if(e.target.closest('#cfrBtn,[onclick^="doPDF"],[onclick^="goBackToUpload"]')) close(); },true);
+})();
+</script>
+<!-- ═══ EK MODÜL: 3B ARAZİ GÖRÜNÜMÜ (bitiş) ═══ -->
 </body>
 </html>
