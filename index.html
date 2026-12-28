@@ -7422,7 +7422,7 @@ window.doPDF=async function(){
   btn.className='mt2'; btn.id='dp3Btn'; btn.title='3B arazi görünümü'; btn.setAttribute('aria-label','3B görünüm');
   btn.textContent='3B'; btn.style.fontWeight='800'; tools.appendChild(btn);
   var box=document.createElement('div'); box.id='dp3';
-  box.innerHTML='<div id="dp3Map"></div><div id="dp3Msg"></div><div id="dp3Bar"><button type="button" id="dp3Tilt">2B</button><button type="button" id="dp3Ex">Abartı 1,5×</button><button type="button" id="dp3Fit">Parsele dön</button><button type="button" id="dp3X">Kapat</button></div>';
+  box.innerHTML='<div id="dp3Map"></div><div id="dp3Msg"></div><div id="dp3Bar"><button type="button" id="dp3Tilt">2B</button><button type="button" id="dp3Ex">Abartı 1,5×</button><button type="button" id="dp3Lyr">Katman: Uydu</button><button type="button" id="dp3Save">Görüntüyü kaydet</button><button type="button" id="dp3Fit">Parsele dön</button><button type="button" id="dp3X">Kapat</button></div>';
   mw.appendChild(box);
   var msg=document.getElementById('dp3Msg');
   function el(id){ return document.getElementById(id); }
@@ -7462,7 +7462,7 @@ window.doPDF=async function(){
     load().then(function(){
       if(t!==token) return;
       var b=bounds(f);
-      gl=new maplibregl.Map({container:'dp3Map',center:b.getCenter(),zoom:15.5,pitch:60,bearing:-20,maxPitch:75,
+      gl=new maplibregl.Map({container:'dp3Map',center:b.getCenter(),zoom:15.5,pitch:60,bearing:-20,maxPitch:75,preserveDrawingBuffer:true,
         style:{version:8,sources:{
           uydu:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:18,attribution:'Uydu: Esri'},
           dem:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],tileSize:256,maxzoom:14,encoding:'terrarium',attribution:'Arazi: AWS Terrain Tiles'},
@@ -7473,10 +7473,77 @@ window.doPDF=async function(){
           {id:'sinir',type:'line',source:'parsel',paint:{'line-color':'#F59E0B','line-width':3}}
         ],terrain:{source:'dem',exaggeration:ex}}});
       gl.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
-      gl.on('load',function(){ info(); fit(); });
+      gl.on('load',function(){ mode=0; heat=null; el('dp3Lyr').textContent='Katman: Uydu'; info(); fit(); });
       gl.on('error',function(e){ console.warn('[3B]',e&&e.error); msg.textContent='Bazı harita verileri alınamadı. Bağlantıyı kontrol edin.'; });
     }).catch(function(e){ if(t===token) msg.textContent='3B görünüm açılamadı: '+e.message+'. Kapatıp yeniden deneyin.'; });
   }
+  /* ── Katmanlar: Uydu → Uydu + yükseklik rengi → Topo harita + yükseklik rengi ── */
+  var mode=0, heat=null, busy=false, ADL=['Uydu','Uydu + renk','Topo + renk'];
+  function heatImage(g){                     // uygulamanın Topo katmanıyla aynı renkler
+    var N=g.rows, M=g.cols, S=256, cv=document.createElement('canvas'); cv.width=cv.height=S;
+    var c=cv.getContext('2d'), im=c.createImageData(S,S), rng=g.maxEl-g.minEl;
+    for(var y=0;y<S;y++){
+      var v=(1-y/(S-1))*(N-1), r=Math.min(N-2,Math.floor(v)), fr=v-r;
+      for(var x=0;x<S;x++){
+        var u=x/(S-1)*(M-1), k=Math.min(M-2,Math.floor(u)), fc=u-k;
+        var z=g.grid[r][k]*(1-fr)*(1-fc)+g.grid[r][k+1]*(1-fr)*fc+g.grid[r+1][k]*fr*(1-fc)+g.grid[r+1][k+1]*fr*fc;
+        var col=_heatRGB(rng>=1?(z-g.minEl)/rng:0.5), i=(y*S+x)*4;
+        im.data[i]=col[0]; im.data[i+1]=col[1]; im.data[i+2]=col[2]; im.data[i+3]=255;
+      }
+    }
+    c.putImageData(im,0,0); return cv.toDataURL();
+  }
+  function applyLayer(){
+    if(!gl) return;
+    if(mode===2&&!gl.getSource('topo')){
+      gl.addSource('topo',{type:'raster',tiles:['https://a.tile.opentopomap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:17,attribution:'© OpenTopoMap'});
+      gl.addLayer({id:'topo',type:'raster',source:'topo'},'dolgu');
+    }
+    if(gl.getLayer('topo')) gl.setLayoutProperty('topo','visibility',mode===2?'visible':'none');
+    if(mode&&heat&&!gl.getSource('renk')){
+      var g=heat, w=g.lngStart, e=g.lngEnd, so=g.latStart, n=g.latEnd;
+      gl.addSource('renk',{type:'image',url:heatImage(g),coordinates:[[w,n],[e,n],[e,so],[w,so]]});
+      gl.addLayer({id:'renk',type:'raster',source:'renk',paint:{'raster-opacity':0.55}},'dolgu');
+    }
+    if(gl.getLayer('renk')){ gl.setLayoutProperty('renk','visibility',mode?'visible':'none'); if(mode===2) gl.moveLayer('renk','dolgu'); }
+    gl.setPaintProperty('dolgu','fill-opacity',mode?0:0.35);
+    el('dp3Lyr').textContent='Katman: '+ADL[mode];
+    if(mode&&heat) msg.textContent='Yükseklik rengi: mavi alçak ('+Math.round(heat.minEl)+' m), kırmızı yüksek ('+Math.round(heat.maxEl)+' m). Abartı '+String(ex).replace('.',',')+'×.';
+    else if(!mode) info();
+  }
+  el('dp3Lyr').onclick=function(){
+    if(!gl||!gl.getLayer('dolgu')||busy) return;
+    mode=(mode+1)%3; applyLayer();
+    if(mode&&!heat){
+      var p=parcels.find(function(x){return x.id===selId;})||parcels[0], map3=gl;
+      busy=true; msg.textContent='Yükseklik rengi hazırlanıyor… (birkaç sn)';
+      topoHeatFetch(p).then(function(g){
+        busy=false; if(map3!==gl) return;
+        if(!g){ msg.textContent='Yükseklik verisi alınamadı. Yeniden deneyin.'; return; }
+        heat=g; applyLayer();
+      },function(){ busy=false; msg.textContent='Yükseklik verisi alınamadı. Yeniden deneyin.'; });
+    }
+  };
+  el('dp3Save').onclick=function(){
+    if(!gl) return;
+    var map3=gl;
+    map3.once('render',function(){
+      try{
+        var src=map3.getCanvas(), cv=document.createElement('canvas'); cv.width=src.width; cv.height=src.height;
+        var c=cv.getContext('2d'); c.drawImage(src,0,0);
+        var f=Math.max(12,Math.round(cv.width/45)), t=['Uydu: Esri','Uydu: Esri','© OpenStreetMap, SRTM | © OpenTopoMap (CC-BY-SA)'][mode]+' · Arazi: AWS Terrain Tiles · Abartı '+String(ex).replace('.',',')+'×';
+        c.font=f+'px Arial'; c.fillStyle='rgba(0,0,0,.55)'; c.fillRect(0,cv.height-f*2,cv.width,f*2);
+        c.fillStyle='#fff'; c.fillText(t,f/2,cv.height-f*0.65,cv.width-f);
+        cv.toBlob(function(b){
+          if(!b){ msg.textContent='Görüntü kaydedilemedi.'; return; }
+          var a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='parsel-3b-'+Date.now()+'.png';
+          document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(a.href);},15000);
+          msg.textContent='Görüntü indirildi.';
+        },'image/png');
+      }catch(e){ msg.textContent='Görüntü kaydedilemedi: '+e.message; }
+    });
+    map3.triggerRepaint();
+  };
   btn.addEventListener('click',open);
   el('dp3X').onclick=close;
   el('dp3Fit').onclick=fit;
@@ -7489,5 +7556,143 @@ window.doPDF=async function(){
 })();
 </script>
 <!-- ═══ EK MODÜL: 3B ARAZİ GÖRÜNÜMÜ (bitiş) ═══ -->
+<!-- ═══ EK MODÜL: BLOK MODEL (başlangıç) — kaldırmak için bu blok silinir ═══ -->
+<style>
+#dpk{position:absolute;inset:0;z-index:1350;background:#fff;color:#1A2535;display:none;flex-direction:column;padding:10px 12px;overflow:auto}
+#dpk.on{display:flex}
+#dpkCv{width:100%;flex:1;min-height:260px;touch-action:none}
+#dpk label{display:flex;gap:10px;align-items:center;font:500 14px Inter,Arial,sans-serif;margin-top:6px}
+#dpk input{flex:1}
+#dpk label span{min-width:44px}
+#dpk .dpk-b{display:flex;gap:8px;justify-content:center;margin-top:10px}
+#dpk button{border:1px solid #E2E8F0;background:#F7F5F0;color:#1A2535;border-radius:9px;padding:10px 16px;font:600 12px Inter,Arial,sans-serif}
+#dpkNote{font:500 10px Inter,Arial,sans-serif;color:#64748B;margin-top:8px;line-height:1.4;text-align:center}
+</style>
+<script>
+(function(){
+  var mw=document.getElementById('mw'), tools=document.querySelector('.map-tools');
+  if(!mw||!tools) return;
+  var Z=14, N=32, M=6, model=null, seq=0, tiles={};
+  var btn=document.createElement('div'); btn.className='mt2'; btn.id='dpkBtn'; btn.title='Blok model'; btn.setAttribute('aria-label','Blok model'); btn.textContent='◣'; tools.appendChild(btn);
+  var box=document.createElement('div'); box.id='dpk';
+  box.innerHTML='<canvas id="dpkCv"></canvas><label>Döndür<input id="dpkR" type="range" min="-180" max="180" value="25"><span id="dpkRv"></span></label>'
+    +'<label>Abartı<input id="dpkA" type="range" min="1" max="4" step="0.5" value="2"><span id="dpkAv"></span></label>'
+    +'<div class="dpk-b"><button type="button" id="dpkS">Görüntüyü kaydet</button><button type="button" id="dpkX">Kapat</button></div><div id="dpkNote"></div>';
+  mw.appendChild(box);
+  function el(i){ return document.getElementById(i); }
+  var cv=el('dpkCv'), note=el('dpkNote');
+  function tr(v,d){ return v.toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+  function tile(k){
+    if(!tiles[k]) tiles[k]=new Promise(function(ok,no){
+      var im=new Image(), t=setTimeout(function(){ no(new Error('zaman aşımı')); },12000); im.crossOrigin='anonymous';
+      im.onload=function(){ clearTimeout(t); try{ var c=document.createElement('canvas'); c.width=c.height=256; var g=c.getContext('2d'); g.drawImage(im,0,0); ok(g.getImageData(0,0,256,256).data); }catch(e){ no(e); } };
+      im.onerror=function(){ clearTimeout(t); no(new Error('yükseklik karosu yüklenemedi')); };
+      im.src='https://s3.amazonaws.com/elevation-tiles-prod/terrarium/'+Z+'/'+k+'.png';
+    }).catch(function(e){ delete tiles[k]; throw e; });
+    return tiles[k];
+  }
+  function pix(x,y){ return tile(Math.floor(x/256)+'/'+Math.floor(y/256)).then(function(d){ var i=((y%256)*256+(x%256))*4; return d[i]*256+d[i+1]+d[i+2]/256-32768; }); }
+  function height(lat,lng){
+    var n=256*Math.pow(2,Z), r=lat*Math.PI/180, x=(lng+180)/360*n-0.5, y=(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n-0.5,
+        a=Math.floor(x), b=Math.floor(y), fx=x-a, fy=y-b;
+    return Promise.all([pix(a,b),pix(a+1,b),pix(a,b+1),pix(a+1,b+1)]).then(function(z){ return (z[0]*(1-fx)+z[1]*fx)*(1-fy)+(z[2]*(1-fx)+z[3]*fx)*fy; });
+  }
+  /* Parseli uzun eksenine göre dilimle; gerçek sınır korunur */
+  function build(p){
+    var ring=_mpMainRing(p.feature.geometry), lat0=ring[0][1], lng0=ring[0][0], kx=111320*Math.cos(lat0*Math.PI/180), ky=110540;
+    var P=ring.map(function(q){ return [(q[0]-lng0)*kx,(q[1]-lat0)*ky]; });
+    var best=null;
+    for(var i=0;i<P.length-1;i++){
+      var th=Math.atan2(P[i+1][1]-P[i][1],P[i+1][0]-P[i][0]), c=Math.cos(th), s=Math.sin(th), u=[], v=[];
+      P.forEach(function(q){ u.push(q[0]*c+q[1]*s); v.push(-q[0]*s+q[1]*c); });
+      var w=Math.max.apply(null,u)-Math.min.apply(null,u), h=Math.max.apply(null,v)-Math.min.apply(null,v);
+      if(!best||w*h<best.a) best={a:w*h,th:w>=h?th:th+Math.PI/2};
+    }
+    var C=Math.cos(best.th), S=Math.sin(best.th);
+    var R=P.map(function(q){ return [q[0]*C+q[1]*S,-q[0]*S+q[1]*C]; }), us=R.map(function(q){return q[0];});
+    var u0=Math.min.apply(null,us), u1=Math.max.apply(null,us), pts=[];
+    for(var k=0;k<=N;k++){
+      var uu=u0+(u1-u0)*(0.004+0.992*k/N), hit=[];
+      for(var j=0;j<R.length-1;j++){ var a=R[j], b=R[j+1];
+        if((a[0]-uu)*(b[0]-uu)<=0&&a[0]!==b[0]) hit.push(a[1]+(b[1]-a[1])*(uu-a[0])/(b[0]-a[0])); }
+      var lo=Math.min.apply(null,hit), hi=Math.max.apply(null,hit);
+      for(var m=0;m<=M;m++){ var vv=lo+(hi-lo)*m/M, x=uu*C-vv*S, y=uu*S+vv*C;
+        pts.push({x:uu,y:vv,lat:lat0+y/ky,lng:lng0+x/kx}); }
+    }
+    return Promise.all(pts.map(function(q){ return height(q.lat,q.lng); })).then(function(z){
+      pts.forEach(function(q,i){ q.z=z[i]; });
+      function end(k){ var t=0; for(var m=0;m<=M;m++) t+=pts[k*(M+1)+m].z; return t/(M+1); }
+      var flip=end(0)<end(N)?-1:1;                         // yüksek uç solda başlar
+      var mu=(u0+u1)/2, mv=pts.reduce(function(t,q){return t+q.y;},0)/pts.length;
+      pts.forEach(function(q){ q.x=(q.x-mu)*flip; q.y=(q.y-mv)*flip; });
+      if(flip<0){ /* eksen ters çevrildi: dilim sırası çizimde değişmez */ }
+      return {p:pts,min:Math.min.apply(null,z),max:Math.max.apply(null,z),len:u1-u0,e0:end(0),e1:end(N),
+              north:[S*flip,C*flip], ada:p.ada, parsel:p.parsel};
+    });
+  }
+  function draw(){
+    var rv=+el('dpkR').value, k=+el('dpkA').value;
+    el('dpkRv').textContent=rv+'°'; el('dpkAv').textContent=String(k).replace('.',',')+'×';
+    var r=window.devicePixelRatio||1, W=cv.clientWidth, H=cv.clientHeight; cv.width=W*r; cv.height=H*r;
+    var g=cv.getContext('2d'); g.scale(r,r); g.fillStyle='#fff'; g.fillRect(0,0,W,H);
+    if(!model) return;
+    var t=rv*Math.PI/180, c=Math.cos(t), s=Math.sin(t), base=model.min-Math.max(4,(model.max-model.min)*0.25);
+    function raw(q,z){ var X=q.x*c-q.y*s, Y=q.x*s+q.y*c; return [X,-Y*0.55-(z-model.min)*k,-Y]; }
+    var all=[]; model.p.forEach(function(q){ all.push(raw(q,q.z),raw(q,base)); });
+    var xs=all.map(function(a){return a[0];}), ys=all.map(function(a){return a[1];});
+    var x0=Math.min.apply(null,xs), x1=Math.max.apply(null,xs), y0=Math.min.apply(null,ys), y1=Math.max.apply(null,ys);
+    var sc=Math.min((W-50)/(x1-x0),(H-110)/(y1-y0));
+    function pr(q,z){ var a=raw(q,z); return [W/2+(a[0]-(x0+x1)/2)*sc, H/2+(a[1]-(y0+y1)/2)*sc+8, a[2]]; }
+    var F=[];
+    function face(q,col){ F.push({d:(q[0][2]+q[1][2]+q[2][2]+q[3][2])/4,q:q,c:col}); }
+    function at(i,m){ return model.p[i*(M+1)+m]; }
+    for(var i=0;i<N;i++) for(var m=0;m<M;m++){
+      var a=at(i,m), b=at(i+1,m), d=at(i+1,m+1), e=at(i,m+1), z=(a.z+b.z+d.z+e.z)/4;
+      var col=_heatRGB(model.max-model.min>=1?(z-model.min)/(model.max-model.min):0.5);
+      face([pr(a,a.z),pr(b,b.z),pr(d,d.z),pr(e,e.z)],'rgb('+col.join(',')+')');
+    }
+    function wall(a,b,col){ face([pr(a,a.z),pr(b,b.z),pr(b,base),pr(a,base)],col); }
+    for(i=0;i<N;i++){ wall(at(i,0),at(i+1,0),'#8a7a66'); wall(at(i,M),at(i+1,M),'#8a7a66'); }
+    for(m=0;m<M;m++){ wall(at(0,m),at(0,m+1),'#6f6252'); wall(at(N,m),at(N,m+1),'#6f6252'); }
+    F.sort(function(a,b){ return a.d-b.d; }).forEach(function(f){
+      g.beginPath(); f.q.forEach(function(p,i){ g[i?'lineTo':'moveTo'](p[0],p[1]); }); g.closePath();
+      g.fillStyle=f.c; g.strokeStyle=f.c; g.lineWidth=0.8; g.fill(); g.stroke(); });
+    g.textAlign='center'; g.font='600 14px Inter,Arial';
+    [[0,model.e0],[N,model.e1]].forEach(function(o){
+      var q=at(o[0],M/2), p=pr(q,q.z), x=Math.max(34,Math.min(W-34,p[0]));
+      g.beginPath(); g.arc(p[0],p[1],5,0,7); g.fillStyle='#fff'; g.fill(); g.lineWidth=3; g.strokeStyle='#F59E0B'; g.stroke();
+      g.lineWidth=4; g.strokeStyle='#fff'; g.strokeText(tr(o[1],1)+' m',x,p[1]-13); g.fillStyle='#1A2535'; g.fillText(tr(o[1],1)+' m',x,p[1]-13);
+    });
+    g.fillStyle='#1A2535'; g.textAlign='left'; g.fillText('Ada '+model.ada+' · Parsel '+model.parsel,4,18);
+    g.font='500 12px Inter,Arial'; g.fillText('Boy ≈ '+tr(model.len,0)+' m · uçlar arası kot farkı ≈ '+tr(Math.abs(model.e0-model.e1),1)+' m',4,36);
+    /* kuzey oku */
+    var nx=model.north[0]*c-model.north[1]*s, ny=-(model.north[0]*s+model.north[1]*c)*0.55, l=Math.hypot(nx,ny)||1; nx/=l; ny/=l;
+    var ox=W-30, oy=32;
+    g.beginPath(); g.moveTo(ox-nx*16,oy-ny*16); g.lineTo(ox+nx*16,oy+ny*16); g.lineWidth=2; g.strokeStyle='#DC2626'; g.stroke();
+    g.beginPath(); g.arc(ox+nx*16,oy+ny*16,3,0,7); g.fillStyle='#DC2626'; g.fill();
+    g.textAlign='center'; g.fillText('K',ox+nx*25,oy+ny*25+4);
+    g.textAlign='left'; g.fillStyle='#64748B'; g.font='500 10px Inter,Arial';
+    g.fillText('AWS Terrain Tiles (yaklaşık 30 m) · Abartı '+String(k).replace('.',',')+'× · Temsili model',4,H-6);
+  }
+  function close(){ seq++; box.classList.remove('on'); model=null; }
+  function open(){
+    var p=window.map&&(parcels.find(function(x){return x.id===selId;})||parcels[0]);
+    if(!p){ try{ntf('⚠ Önce parsel açın','err');}catch(e){} return; }
+    var s=++seq; model=null; box.classList.add('on'); note.textContent='Yükseklik verisi alınıyor…'; draw();
+    build(p).then(function(m){ if(s!==seq) return; model=m; note.textContent='Ön değerlendirme içindir; aplikasyon ve hafriyat hesabında kullanılmaz.'; draw(); })
+      .catch(function(e){ if(s===seq) note.textContent='Model oluşturulamadı: '+e.message+'. Kapatıp yeniden deneyin.'; });
+  }
+  btn.addEventListener('click',open);
+  el('dpkX').onclick=close; el('dpkR').oninput=draw; el('dpkA').oninput=draw;
+  el('dpkS').onclick=function(){
+    if(!model) return;
+    cv.toBlob(function(b){ var a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='parsel-blok-'+Date.now()+'.png';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(a.href);},15000); },'image/png');
+  };
+  window.addEventListener('resize',function(){ if(box.classList.contains('on')) draw(); });
+  document.addEventListener('click',function(e){ if(e.target.closest('#cfrBtn,[onclick^="doPDF"],[onclick^="goBackToUpload"]')) close(); },true);
+})();
+</script>
+<!-- ═══ EK MODÜL: BLOK MODEL (bitiş) ═══ -->
 </body>
 </html>
